@@ -1,7 +1,7 @@
-import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=6';
-import * as db from './db.js?v=6';
-import { ask } from './ai.js?v=6';
-import { sky, Summit, calm, seeded } from './scene.js?v=6';
+import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=7';
+import * as db from './db.js?v=7';
+import { ask, askName, checkKey } from './ai.js?v=7';
+import { sky, Summit, calm, seeded } from './scene.js?v=7';
 import { qrcode } from './qrcode.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -85,7 +85,7 @@ function upload() {
     const box = el('label', { class: 'pick ' + cls, ondragover: e => { e.preventDefault(); box.classList.add('over'); }, ondragleave: () => box.classList.remove('over'), ondrop: e => { e.preventDefault(); box.classList.remove('over'); add([...e.dataTransfer.files], board); } }, inp, el('strong', {}, title), el('span', {}, sub), el('span', { class: 'btn' }, 'Choose photos')); return box; };
   app.append(el('section', { class: 'wrap' }, el('h1', {}, 'Upload cards'), el('p', { class: 'lead' }, 'Whose cards are these? Pick a side, then add one photo per card.'),
     el('div', { class: 'picks' }, pick(false, 'Normal member', 'Full points', 'm'), pick(true, 'Board member', 'Points are divided by 2', 'b')), list));
-  const update = () => list.replaceChildren(...jobs.slice().reverse().map(j => { const c = j.id && S.cards.find(c => c.id === j.id);
+  const update = () => list.replaceChildren(...jobs.filter(j => !j.id || j.err || S.cards.some(c => c.id === j.id)).reverse().map(j => { const c = j.id && S.cards.find(c => c.id === j.id);
     return el('li', { class: j.err ? 'bad' : c?.check ? 'check' : j.end ? 'ok' : '' }, c && safeImg(c.crop) ? el('img', { src: safeImg(c.crop), alt: '' }) : el('span', { class: 'noimg' }),
       el('div', {}, el('strong', {}, c ? who(c) : j.file.name), el('span', {}, j.err || (c ? (c.check ? c.why[0] : `${num(c.points)} points${c.board ? `, ${num(c.tickets)} tickets` : ''}`) : j.step))),
       j.err && j.retry ? el('button', { onclick: () => { Object.assign(j, { err: '', end: false, step: 'Waiting' }); update(); run(); } }, 'Try again') : c ? el('button', { class: c.check ? '' : 'quiet', onclick: () => edit(c.id) }, c.check ? 'Check it' : 'Open') : null); }));
@@ -128,15 +128,26 @@ async function handle(j) {
   await db.create(`cards/${j.key}.json`, { ...card, crop, board: j.board, status: card.doubts.length ? 'check' : 'ok', at: Date.now() }).catch(async e => { if (e.status !== 422) throw e; await db.sync(); }); j.id = j.key; j.res = null; // 422: an earlier try did arrive
 }
 
+const tries = new Map(); let rereading = false;
+async function reread(list) { // returns how many names were found
+  const key = db.files()['config.json']?.gemini; if (!key || rereading) return 0; rereading = true; let n = 0;
+  try { for (const c of list) { if (!safeImg(c.crop)) continue; tries.set(c.id, (tries.get(c.id) || 0) + 1);
+    try { const a = await askName(key, c.crop); if (!a.name) continue; await db.change(c.path, o => o.name ? o : { ...o, name: a.name, notes: [...(o.notes || []).filter(x => !x.startsWith('Name not')), ...(a.sure ? [] : ['Name is hard to read'])] }); n++; derive(); paint(); } catch (e) { console.warn('AI', e.message); break; } } } finally { rereading = false; }
+  return n;
+}
+const nameless = () => S.cards.filter(c => !c.name && safeImg(c.crop));
+setInterval(() => { if (document.hidden || working || !loaded) return; const c = nameless().find(c => jobs.some(j => j.id === c.id) && (tries.get(c.id) || 0) < 6); if (c) reread([c]); }, 12000);
+
 /* ---------- cards ---------- */
 function cards(only) {
   const allB = el('button', { class: 'btn main', onclick: async () => {
     const ok = S.check.filter(c => c.tickets > 0 && !c.why.some(w => w.startsWith('Same name'))); if (!ok.length) return toast('The rest need a person: a possible double upload, or no routes read.', true);
     if (!allB.dataset.sure) { allB.dataset.sure = 1; allB.textContent = `Press again to add ${plural(ok.length, 'card')}`; setTimeout(() => { delete allB.dataset.sure; allB.textContent = 'Accept all as read'; }, 4000); return; }
     allB.disabled = true; let n = 0; for (const c of ok) { allB.textContent = `Adding ${++n} of ${ok.length}`; try { await db.change(c.path, o => ({ ...o, status: 'ok', notes: [...(o.notes || []), ...(o.name ? [] : ['Name not typed yet'])].slice(0, 2), doubts: [] })); } catch (e) { toast(e.message, true); break; } } derive(); paint(); allB.disabled = false; delete allB.dataset.sure; allB.textContent = 'Accept all as read'; toast(`${plural(ok.length, 'card')} added to the raffle`); } }, 'Accept all as read');
+  const rr = el('button', { class: 'quiet', onclick: async () => { rr.disabled = true; rr.textContent = 'Reading names'; const n = await reread(nameless()); rr.disabled = false; update(); toast(n ? `${plural(n, 'name')} read` : 'The AI is busy. Try again in a minute, or type the names.', !n); } });
   const list = el('ul', { class: 'cards' }), q = el('input', { type: 'search', placeholder: 'Find a climber', 'aria-label': 'Find a climber', oninput: () => update() }), t1 = el('a', { href: '#/cards', class: only ? '' : 'on' }), t2 = el('a', { href: '#/check', class: only ? 'on' : '' });
-  app.append(el('section', { class: 'wrap' }, el('h1', {}, only ? 'Cards that need a look' : 'Point cards'), only ? el('div', { class: 'acts' }, el('p', { class: 'lead' }, 'These stay out of the raffle for now. Fix the ones you care about, or accept them all as they were read.'), allB) : null, el('div', { class: 'tools' }, el('nav', { class: 'tabs' }, t1, t2), q), list));
-  const update = () => { allB.hidden = !S.check.length; t1.textContent = `All ${S.cards.length}`; t2.textContent = `Needs a look ${S.check.length}`; t2.classList.toggle('hot', S.check.length > 0);
+  app.append(el('section', { class: 'wrap' }, el('h1', {}, only ? 'Cards that need a look' : 'Point cards'), only ? el('div', { class: 'acts' }, el('p', { class: 'lead' }, 'These stay out of the raffle for now. Fix the ones you care about, or accept them all as they were read.'), allB) : null, el('div', { class: 'tools' }, el('nav', { class: 'tabs' }, t1, t2), rr, q), list));
+  const update = () => { const nl = nameless().length; rr.hidden = !nl; if (!rr.disabled) rr.textContent = `Read ${plural(nl, 'missing name')}`; allB.hidden = !S.check.length; t1.textContent = `All ${S.cards.length}`; t2.textContent = `Needs a look ${S.check.length}`; t2.classList.toggle('hot', S.check.length > 0);
     const k = norm(q.value), rows = (only ? S.check : S.cards.slice().sort((a, b) => b.tickets - a.tickets)).filter(c => !k || norm(c.name).includes(k));
     list.replaceChildren(...rows.map(c => el('li', {}, el('button', { class: 'card' + (c.check ? ' check' : '') + (c.won ? ' won' : ''), onclick: () => edit(c.id) }, safeImg(c.crop) ? el('img', { src: safeImg(c.crop), alt: '', loading: 'lazy' }) : el('span', { class: 'noimg' }),
       el('span', { class: 'who' }, el('strong', {}, who(c), c.soft.length ? el('em', {}, c.soft[0]) : null), el('span', {}, c.check ? c.why.join('. ') : c.won ? 'Already won, out of the raffle' : c.board ? `Board member, ${num(c.points)} points divided by 2` : [c.flashes.length && plural(c.flashes.length, 'flash').replace('flashs', 'flashes'), c.tops.length && plural(c.tops.length, 'top')].filter(Boolean).join(', ') || 'No routes marked')), el('span', { class: 'pts' }, el('b', {}, num(c.tickets)), ' tickets')))));
@@ -150,7 +161,7 @@ function edit(id) {
   const pts = () => { const p = score(ROUTES.filter(r => st[r.id] === 1).map(r => r.id), ROUTES.filter(r => st[r.id] === 2).map(r => r.id)); sum.replaceChildren(el('b', {}, num(board ? p / 2 : p)), board ? ` tickets (${num(p)} points divided by 2)` : ' tickets'); };
   const grid = GROUPS.map(g => el('fieldset', { class: 'grp ' + g.key }, el('legend', {}, `${g.name} ${g.pts}, flash ${g.pts * 1.2}`), ROUTES.filter(r => r.g === g.key).map(r => { const b = el('button', { type: 'button', class: 'rt' + (c.check && c.routes.includes(r.id) ? ' doubt' : ''), onclick: () => { st[r.id] = (st[r.id] + 1) % 3; show(); pts(); } }), show = () => { b.dataset.s = st[r.id]; b.textContent = r.id.slice(1); b.setAttribute('aria-label', `${r.label}: ${words[st[r.id]]}`); }; show(); return b; })));
   const seg = el('div', { class: 'seg' }); const segs = [[false, 'Normal member'], [true, 'Board member']].map(([v, t]) => el('button', { type: 'button', onclick: () => { board = v; mark(); pts(); } }, t)); const mark = () => segs.forEach((b, i) => b.setAttribute('aria-pressed', String(board === !!i))); seg.append(...segs); mark(); pts();
-  const save = el('button', { class: 'btn main', type: 'submit' }, c.check ? 'Confirm and add to raffle' : 'Save changes'), del = el('button', { type: 'button', class: 'quiet', onclick: async () => { if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = 'Press again to delete for everyone'; return; } del.disabled = true; try { await db.remove(c.path); derive(); paint(); dlg.close(); toast('Card deleted'); } catch (e) { del.disabled = false; toast(e.message, true); } } }, 'Delete card');
+  const save = el('button', { class: 'btn main', type: 'submit' }, c.check ? 'Confirm and add to raffle' : 'Save changes'), del = el('button', { type: 'button', class: 'quiet', onclick: async () => { if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = 'Press again to delete for everyone'; return; } del.disabled = true; del.textContent = 'Deleting'; try { await db.remove(c.path); for (let i = jobs.length; i--;) if (jobs[i].id === c.id) jobs.splice(i, 1); derive(); paint(); dlg.close(); toast('Card deleted'); db.removePhoto(c.id).catch(e => console.warn('photo', e)); } catch (e) { del.disabled = false; toast(e.message, true); } } }, 'Delete card');
   dlg.className = 'editor'; dlg.replaceChildren(el('form', { onsubmit: async e => { e.preventDefault(); if (!name.value.trim() && c.why.some(w => w.startsWith('No name'))) { name.focus(); return toast('Type the climber\u2019s name first', true); } save.disabled = true; save.textContent = 'Saving';
     try { await db.change(c.path, o => ({ ...o, name: name.value.trim(), board, tops: ROUTES.filter(r => st[r.id] === 1).map(r => r.id), flashes: ROUTES.filter(r => st[r.id] === 2).map(r => r.id), status: 'ok', doubts: [], notes: name.value.trim() ? [] : o.notes || [], routes: [], dupOk: true })); derive(); paint(); dlg.close(); toast(`${name.value.trim() || 'Card'} saved`); } catch (e) { save.disabled = false; save.textContent = 'Try saving again'; toast(e.message, true); } } },
     el('button', { type: 'button', class: 'x', 'aria-label': 'Close', onclick: () => dlg.close() }, '\u00d7'), pic, el('div', { class: 'side' }, c.why.length ? el('ul', { class: 'why' }, c.why.map(w => el('li', {}, w))) : null, name, seg, el('p', { class: 'hint' }, 'Tap a route to change it: empty, top, flash.'), grid, sum, el('div', { class: 'acts' }, save, del))));
@@ -198,9 +209,9 @@ function invite() {
 $('#invite').onclick = invite;
 function setup() {
   const box = (title, text, ph, ok, go) => { const i = el('input', { type: 'password', placeholder: ph, autocomplete: 'off', 'aria-label': title }), b = el('button', { class: 'btn', type: 'submit' }, 'Save'), s = el('p', { class: 'state' }, ok()); return el('form', { class: 'set', onsubmit: async e => { e.preventDefault(); const v = i.value.trim(); if (!v) return i.focus(); b.disabled = true; s.textContent = 'Checking'; try { await go(v); i.value = ''; s.textContent = ok(); } catch (e) { s.textContent = e.message; } b.disabled = false; } }, el('h2', {}, title), el('p', {}, text), el('div', { class: 'row' }, i, b), s); };
-  const ai = box('AI key', 'Reads the handwritten names and double-checks odd marks. The free Google AI Studio key works.', 'Paste the key', () => db.files()['config.json']?.gemini ? 'Working. Names are read automatically.' : 'Not set. Handwritten names are shown as pictures instead of text.', async v => { if (!db.store.token) throw new Error('Save the database token first.'); const c = canvasOf(300, 90), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 300, 90); x.fillStyle = '#123'; x.font = '40px cursive'; x.fillText('Umut', 60, 60); const u = c.toDataURL('image/jpeg'); await ask(v, u, u); await db.change('config.json', o => ({ ...o, gemini: v })); });
+  const ai = box('AI key', 'Reads the handwritten names and double-checks odd marks. The free Google AI Studio key works.', 'Paste the key', () => db.files()['config.json']?.gemini ? 'Saved. Names are read automatically.' : 'Not set. Handwritten names are shown as pictures instead of text.', async v => { if (!db.store.token) throw new Error('Save the database token first.'); await checkKey(v); await db.change('config.json', o => ({ ...o, gemini: v })); });
   app.append(el('section', { class: 'wrap narrow' }, el('h1', {}, 'Raffle settings'), box('Database token', 'Lets this site save cards in the private sudosk-raffle-data repository.', 'Paste the GitHub token', () => db.store.token ? 'Connected on this device.' : 'Not connected yet.', async v => { await db.check(v); db.store.token = v; loaded = false; await refresh(true); }), ai, el('button', { class: 'btn main', onclick: () => db.store.token ? invite() : toast('Save the database token first', true) }, 'Show the invite link')));
-  return { update() { const s = ai.querySelector('.state'); if (s.textContent.startsWith('Not set') && db.files()['config.json']?.gemini) s.textContent = 'Working. Names are read automatically.'; } };
+  return { update() { const s = ai.querySelector('.state'); if (s.textContent.startsWith('Not set') && db.files()['config.json']?.gemini) s.textContent = 'Saved. Names are read automatically.'; } };
 }
 
 sky($('#sky'), () => document.body.className === 'p-home');

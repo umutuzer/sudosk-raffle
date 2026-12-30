@@ -51,13 +51,16 @@ export const change = (path, fn) => queue(async () => {
     const next = fn(cur); try { const r = await put(path, JSON.stringify(next), sha); data[path] = next; shas[path] = r.content.sha; touch(path); etag = ''; return next; } catch (e) { if (![409, 422].includes(e.status) || i === 3) throw e; await sleep(300 + Math.random() * 600); }
   }
 });
-export const remove = path => queue(async () => {
+const drop = async path => {
   for (let i = 0; i < 6; i++) try {
-    const f = await (await call('/contents/' + path + '?ref=main')).json();
-    await call('/contents/' + path, { method: 'DELETE', body: JSON.stringify({ message: 'Delete ' + path, sha: f.sha, branch: 'main' }) }); break;
-  } catch (e) { if (e.status === 404) break; if (e.status !== 409 || i === 5) throw e; await sleep(400 + Math.random() * 600); }
-  delete data[path]; delete shas[path]; fresh.delete(path); touch(path); etag = '';
+    const f = await (await call('/contents/' + path.split('/')[0] + '?ref=main')).json(), hit = f.find(x => x.path === path); if (!hit) return;
+    await call('/contents/' + path, { method: 'DELETE', body: JSON.stringify({ message: 'Delete ' + path, sha: hit.sha, branch: 'main' }) }); return;
+  } catch (e) { if (e.status === 404) return; if (![409, 422].includes(e.status) || i === 5) throw e; await sleep(400 + Math.random() * 600); }
+};
+export const remove = path => queue(async () => {
+  await drop(path); delete data[path]; delete shas[path]; fresh.delete(path); touch(path); etag = '';
 });
+export const removePhoto = id => queue(async () => { seen.delete(id); await drop('photos/' + id + '.txt'); });
 export const savePhoto = (id, url) => queue(() => put('photos/' + id + '.txt', url));
 const seen = new Map();
 export async function photo(id) {
