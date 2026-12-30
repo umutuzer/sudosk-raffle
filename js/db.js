@@ -16,7 +16,7 @@ async function call(path, opt = {}, token = store.token) {
   const m = (await r.json().catch(() => ({}))).message || '';
   throw Object.assign(new Error(r.status === 401 ? 'The invite link has expired or was cancelled.' : r.status === 404 ? 'This link has no access to the database.' : r.status === 403 || r.status === 429 ? 'GitHub is asking us to slow down. Try again in a minute.' : 'Database error ' + r.status + ' ' + m), { status: r.status });
 }
-export const check = token => call('/contents/', {}, token);
+export const check = token => call('/contents', {}, token);
 
 let etag = '', shas = {}; const data = {};
 export const files = () => data;
