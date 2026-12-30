@@ -1,0 +1,166 @@
+// Reads a photographed "Climber scorecard" by position: finds the printed boxes,
+// fits the known card layout onto them, then measures ink inside every box.
+export const GROUPS = [
+  { key: 'G', name: 'Green', n: 8, pts: 100 },
+  { key: 'Y', name: 'Yellow', n: 13, pts: 150 },
+  { key: 'B', name: 'Blue', n: 10, pts: 200 },
+  { key: 'R', name: 'Red', n: 8, pts: 400 },
+];
+export const ROUTES = GROUPS.flatMap(g => Array.from({ length: g.n }, (_, i) => ({ id: g.key + (i + 1), label: `${g.name}-${i + 1}`, g: g.key, pts: g.pts })));
+
+// Layout in units of one table row; (0,0) is the Green-1 "top" box.
+const X = { l: [0, 3.712], r: [13.26, 17] };
+const Y0 = { G: 0, Y: 11.652, B: -0.024, R: 13.66 };
+const TPL = [];
+for (const g of GROUPS) for (let i = 0; i < g.n; i++) for (const k of [0, 1])
+  TPL.push({ id: g.key + (i + 1), kind: k ? 'flash' : 'top', x: X[g.key === 'G' || g.key === 'Y' ? 'l' : 'r'][k], y: Y0[g.key] + i });
+TPL.push({ x: 8.026, y: -6.941 }, { x: 8.026, y: -6.103 });
+const PAGE = { x0: -7.2, y0: -9, x1: 21.9, y1: 31.4 };
+const NAME = { x0: -6.0, y0: -6.0, x1: 9.7, y1: -2.75 };
+const PHONE = { x0: 9.95, y0: -5.6, x1: 21.9, y1: -2.75 };
+
+function solve(A, b) { // least squares through normal equations
+  const n = A[0].length, M = Array.from({ length: n }, () => new Float64Array(n + 1));
+  for (let r = 0; r < A.length; r++) for (let i = 0; i < n; i++) { const a = A[r][i]; if (!a) continue; for (let j = 0; j < n; j++) M[i][j] += a * A[r][j]; M[i][n] += a * b[r]; }
+  for (let i = 0; i < n; i++) {
+    let p = i; for (let r = i + 1; r < n; r++) if (Math.abs(M[r][i]) > Math.abs(M[p][i])) p = r;
+    if (Math.abs(M[p][i]) < 1e-12) return null;
+    [M[i], M[p]] = [M[p], M[i]];
+    for (let r = 0; r < n; r++) if (r !== i) { const f = M[r][i] / M[i][i]; if (f) for (let c = i; c <= n; c++) M[r][c] -= f * M[i][c]; }
+  }
+  return M.map((r, i) => r[n] / r[i]);
+}
+const map = (h, x, y) => { const d = h[6] * x + h[7] * y + 1; return [(h[0] * x + h[1] * y + h[2]) / d, (h[3] * x + h[4] * y + h[5]) / d]; };
+function fit(pairs, persp) {
+  const c = pairs.reduce((s, p) => [s[0] + p.q[0] / pairs.length, s[1] + p.q[1] / pairs.length], [0, 0]), S = 500, A = [], b = [];
+  for (const { t, q } of pairs) {
+    const u = (q[0] - c[0]) / S, v = (q[1] - c[1]) / S, x = t.x / 10, y = t.y / 10;
+    A.push(persp ? [x, y, 1, 0, 0, 0, -u * x, -u * y] : [x, y, 1, 0, 0, 0]); b.push(u);
+    A.push(persp ? [0, 0, 0, x, y, 1, -v * x, -v * y] : [0, 0, 0, x, y, 1]); b.push(v);
+  }
+  const s = solve(A, b); if (!s) return null;
+  const g = persp ? s[6] / 10 : 0, k = persp ? s[7] / 10 : 0;
+  return [s[0] * S / 10 + c[0] * g, s[1] * S / 10 + c[0] * k, s[2] * S + c[0], s[3] * S / 10 + c[1] * g, s[4] * S / 10 + c[1] * k, s[5] * S + c[1], g, k];
+}
+
+function candidates(img, gray) {
+  const { width: W, height: H } = img, I = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let s = 0; for (let x = 0; x < W; x++) { s += gray[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + s; } }
+  const R = Math.round(Math.max(W, H) / 125), ink = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) { const a = Math.max(0, y - R), b = Math.min(H, y + R + 1);
+    for (let x = 0; x < W; x++) { const c = Math.max(0, x - R), d = Math.min(W, x + R + 1);
+      const m = (I[b * (W + 1) + d] - I[a * (W + 1) + d] - I[b * (W + 1) + c] + I[a * (W + 1) + c]) / ((b - a) * (d - c));
+      if (gray[y * W + x] < m - 9 - m * .02) ink[y * W + x] = 1; } }
+  const out = [], st = new Int32Array(W * H), lo = Math.max(W, H) * .006, hi = Math.max(W, H) * .032;
+  for (let i = 0; i < W * H; i++) if (ink[i] === 1) {
+    let n = 0, sp = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; st[sp++] = i; ink[i] = 2;
+    while (sp) { const p = st[--sp], x = p % W, y = (p / W) | 0; n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < W && Y < H && ink[Y * W + X] === 1) { ink[Y * W + X] = 2; st[sp++] = Y * W + X; } } }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (w >= lo && w <= hi && h >= lo && h <= hi && w / h > .74 && w / h < 1.35) out.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, s: (w + h) / 2 });
+  }
+  return out;
+}
+
+function align(c) {
+  const near = (x, y, thr) => { let b = null, d = thr * thr; for (const p of c) { const e = (p.x - x) ** 2 + (p.y - y) ** 2; if (e < d) { d = e; b = p; } } return b; };
+  const hist = new Map(); for (const p of c) { const k = Math.round(p.s / 2); hist.set(k, (hist.get(k) || 0) + 1); }
+  const smooth = [...hist.keys()].map(k => [k * 2, (hist.get(k - 1) || 0) + hist.get(k) + (hist.get(k + 1) || 0)]).sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+  const sizes = []; for (const [s] of smooth) if (sizes.length < 3 && sizes.every(z => Math.abs(z - s) > z * .15)) sizes.push(s);
+  let best = null;
+  const refine = h => {
+    let hits = [];
+    for (let it = 0; it < 12; it++) {
+      const pitch = Math.hypot(...[0, 1].map(k => map(h, 8, 11)[k] - map(h, 8, 10)[k])), thr = pitch * [.48, .42, .36, .32, .28, .24, .22, .2, .2, .2, .2, .2][it];
+      hits = []; for (const t of TPL) { const q = map(h, t.x, t.y), p = near(q[0], q[1], thr); if (p) hits.push({ t, q: [p.x, p.y], e: Math.hypot(p.x - q[0], p.y - q[1]) }); }
+      if (hits.length < 12) return null; const n = fit(hits, it > 2); if (!n) return null; h = n;
+    }
+    return { h, hits, n: hits.length };
+  };
+  const tryRot = rot => {
+    const tops = [];
+    for (const s of sizes) for (const sc of [.92, 1, 1.08]) for (let a = -18; a <= 18; a += 3) {
+      const u = s / .7 * sc, th = (rot + a) * Math.PI / 180, C = Math.cos(th) * u, S = Math.sin(th) * u, bin = u * .7, V = new Map(); let bk = 0, bv = 0;
+      const near1 = c.filter(p => Math.abs(p.s - s) < s * .3);
+      for (const p of near1) for (const t of TPL) { const k = Math.round((p.x - (C * t.x - S * t.y)) / bin) * 4096 + Math.round((p.y - (S * t.x + C * t.y)) / bin); const v = (V.get(k) || 0) + 1; V.set(k, v); if (v > bv) { bv = v; bk = k; } }
+      const kx = Math.round(bk / 4096), ky = bk - kx * 4096; tops.push({ v: bv, h: [C, -S, kx * bin, S, C, ky * bin, 0, 0] });
+    }
+    tops.sort((a, b) => b.v - a.v);
+    for (const t of tops.slice(0, 7)) for (const sh of [0, 1, -1]) {
+      const h = t.h.slice(); h[2] += h[1] * sh; h[5] += h[4] * sh; const r = refine(h);
+      if (r && r.h[0] * r.h[4] - r.h[1] * r.h[3] > 0 && (r.v = r.n + r.hits.filter(k => !k.t.id).length * 2) && (!best || r.v > best.v)) best = r; if (best && best.v >= 78 && best.v - best.n === 4) return;
+    }
+  };
+  // v - n === 4 means both key symbols at the top matched: right way up
+  for (const rot of [0, 90, -90, 180]) { if (best && best.v >= 74 && best.v - best.n === 4) break; tryRot(rot); }
+  return best;
+}
+
+const med = a => { a = Array.from(a).sort((x, y) => x - y); return a[a.length >> 1] ?? 0; };
+export function read(img) { // img: {data(RGBA), width, height}
+  const { data: D, width: W, height: H } = img, gray = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) gray[i] = (D[i * 4] * 77 + D[i * 4 + 1] * 150 + D[i * 4 + 2] * 29) >> 8;
+  const cand = candidates(img, gray), al = cand.length > 15 ? align(cand) : null;
+  if (!al || al.n < 40) return { ok: false, found: al ? al.n : 0 };
+  const { h, hits } = al;
+  const px = (x, y) => { x = Math.max(0, Math.min(W - 1, Math.round(x))); y = Math.max(0, Math.min(H - 1, Math.round(y))); const i = (y * W + x) * 4; return [D[i], D[i + 1], D[i + 2]]; };
+  const cells = [];
+  for (const t of TPL) if (t.id) {
+    // paper is never perfectly flat: nudge each box by what its neighbours did
+    const q = map(h, t.x, t.y), nb = hits.map(k => ({ k, d: Math.hypot(k.t.x - t.x, (k.t.y - t.y)) })).sort((a, b) => a.d - b.d).slice(0, 4);
+    const hit = hits.find(k => k.t === t); let c;
+    if (hit) c = hit.q; else { const w = nb.map(n => { const m = map(h, n.k.t.x, n.k.t.y); return [n.k.q[0] - m[0], n.k.q[1] - m[1]]; }); c = [q[0] + med(w.map(v => v[0])), q[1] + med(w.map(v => v[1]))]; }
+    const ax = map(h, t.x + .35, t.y), ay = map(h, t.x, t.y + .35), U = [ax[0] - q[0], ax[1] - q[1]], V = [ay[0] - q[0], ay[1] - q[1]];
+    const at = (u, v) => px(c[0] + U[0] * u + V[0] * v, c[1] + U[1] * u + V[1] * v);
+    const side = s => { const a = []; for (let u = 1.6; u <= 2.6; u += .12) for (let v = -.8; v <= .8; v += .2) a.push(at(s * u, v)); return [0, 1, 2].map(k => med(a.map(p => p[k]))); };
+    const L = side(-1), R = side(1); let n = 0, ink = 0, dark = 0;
+    for (let u = -.66; u <= .661; u += .06) for (let v = -.66; v <= .661; v += .06) {
+      if (t.kind === 'flash' && u * u + v * v > .43) continue;
+      const p = at(u, v), w = (u + 2.1) / 4.2, P = [0, 1, 2].map(k => L[k] * (1 - w) + R[k] * w), lp = (P[0] + P[1] + P[2]) || 1, l = (p[0] + p[1] + p[2]) || 1;
+      const drop = 1 - l / lp, chroma = [0, 1, 2].reduce((s, k) => s + Math.abs(p[k] / l - P[k] / lp), 0);
+      n++; if (drop > .2 || chroma > .13) { ink++; dark += Math.max(drop, chroma); }
+    }
+    cells.push({ id: t.id, kind: t.kind, f: ink / n, dark: ink ? dark / ink : 0, c });
+  }
+  return { ok: true, found: al.n, h, cells };
+}
+
+const LOW = .035, HIGH = .09;
+export function judge(r) { // turns ink measurements into marks plus reasons for doubt
+  const marks = {}, doubts = [], routes = new Set(), lab = id => ROUTES.find(x => x.id === id).label;
+  const on = r.cells.filter(c => c.f >= HIGH), mf = med(on.map(c => c.f));
+  for (const c of r.cells) {
+    marks[c.id] ??= { top: false, flash: false };
+    if (c.f >= HIGH) marks[c.id][c.kind] = true;
+    else if (c.f > LOW) { routes.add(c.id); doubts.push(`${lab(c.id)} ${c.kind}: very faint mark`); }
+    if (c.f > .78 && mf < .6 && on.length >= 4) { routes.add(c.id); doubts.push(`${lab(c.id)} ${c.kind}: scribbled over, maybe cancelled`); }
+  }
+  const m = Object.entries(marks), both = m.filter(([, v]) => v.top && v.flash).length, solo = m.filter(([, v]) => v.flash && !v.top);
+  if (both >= 3 && solo.length && solo.length <= both / 3) for (const [id] of solo) if (!routes.has(id)) { routes.add(id); doubts.push(`${lab(id)}: flash without top, unlike the rest of this card`); }
+  if (!on.length) doubts.push('No marks found on the card');
+  if (r.found < 58) doubts.push('Photo is hard to line up (blurred, cropped or folded)');
+  return { tops: m.filter(([, v]) => v.top && !v.flash).map(([k]) => k), flashes: m.filter(([, v]) => v.flash).map(([k]) => k), doubts, routes: [...routes] };
+}
+
+export function warp(img, h, reg, out) { // flattened crop of a layout region
+  const { data: D, width: W, height: H } = img, k = out / (reg.x1 - reg.x0), OH = Math.round((reg.y1 - reg.y0) * k), o = new Uint8ClampedArray(out * OH * 4);
+  for (let y = 0; y < OH; y++) for (let x = 0; x < out; x++) {
+    const [a, b] = map(h, reg.x0 + x / k, reg.y0 + y / k), i = (y * out + x) * 4, X = Math.floor(a), Y = Math.floor(b); o[i + 3] = 255;
+    if (X < 0 || Y < 0 || X >= W - 1 || Y >= H - 1) { o[i] = o[i + 1] = o[i + 2] = 40; continue; }
+    const u = a - X, v = b - Y, j = (Y * W + X) * 4;
+    for (let c = 0; c < 3; c++) o[i + c] = (D[j + c] * (1 - u) + D[j + 4 + c] * u) * (1 - v) + (D[j + W * 4 + c] * (1 - u) + D[j + W * 4 + 4 + c] * u) * v;
+  }
+  return { data: o, width: out, height: OH };
+}
+export const page = (img, h) => warp(img, h, PAGE, 1080);
+export const nameCrop = (img, h, w = 520) => warp(img, h, NAME, w);
+export function hidePhone(p) { // blank the phone field before a picture goes to the AI
+  const k = p.width / (PAGE.x1 - PAGE.x0), d = new Uint8ClampedArray(p.data);
+  for (let y = Math.round((PHONE.y0 - PAGE.y0) * k); y < (PHONE.y1 - PAGE.y0) * k; y++) for (let x = Math.round((PHONE.x0 - PAGE.x0) * k); x < p.width; x++) d.fill(255, (y * p.width + x) * 4, (y * p.width + x) * 4 + 4);
+  return { data: d, width: p.width, height: p.height };
+}
+export function score(tops, flashes) {
+  const fl = new Set(flashes); let s = 0;
+  for (const r of ROUTES) if (fl.has(r.id)) s += r.pts * 12 / 10; else if (tops.includes(r.id)) s += r.pts;
+  return s;
+}
