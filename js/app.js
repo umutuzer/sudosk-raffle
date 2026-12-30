@@ -1,17 +1,18 @@
-import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=7';
-import * as db from './db.js?v=7';
-import { ask, askName, checkKey } from './ai.js?v=7';
-import { sky, Summit, calm, seeded } from './scene.js?v=7';
+import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=8';
+import * as db from './db.js?v=8';
+import { ask, askName, checkKey } from './ai.js?v=8';
+import { sky, Summit, calm, seeded } from './scene.js?v=8';
 import { qrcode } from './qrcode.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
 const el = (t, a = {}, ...kids) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) { if (v == null || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'class') e.className = v; else if (k in e && k !== 'list' && typeof v !== 'string') e[k] = v; else e.setAttribute(k, v === true ? '' : v); } e.append(...kids.flat().filter(k => k != null && k !== false)); return e; };
 const num = n => n.toLocaleString('en-US').replace(/,/g, ' ');
 const plural = (n, w) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
-let tt; const toast = (m, bad) => { const t = $('#toast'); t.textContent = m; t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(tt); tt = setTimeout(() => t.className = '', bad ? 7000 : 3200); };
+let tt; const tost = $('#toast'), toast = (m, bad) => { const t = tost; (dlg.open ? dlg : document.body).append(t); t.textContent = m; t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(tt); tt = setTimeout(() => t.className = '', bad ? 7000 : 3200); };
 const label = id => ROUTES.find(r => r.id === id)?.label || id;
 const norm = s => (s || '').toLocaleLowerCase('tr').replace(/[ıi̇]/g, 'i').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const who = c => c.name || 'Name on card';
+const thumb = c => safeImg(c?.crop) ? el('img', { src: safeImg(c.crop), alt: '' }) : el('span', { class: 'noimg' }, c?.manual ? 'Added by hand' : '');
 const safeImg = u => typeof u === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u) ? u : '';
 
 /* ---------- state worked out from the shared records ---------- */
@@ -84,9 +85,9 @@ function upload() {
   const pick = (board, title, sub, cls) => { const inp = el('input', { type: 'file', accept: 'image/*', multiple: true, onchange: () => { add([...inp.files], board); inp.value = ''; } });
     const box = el('label', { class: 'pick ' + cls, ondragover: e => { e.preventDefault(); box.classList.add('over'); }, ondragleave: () => box.classList.remove('over'), ondrop: e => { e.preventDefault(); box.classList.remove('over'); add([...e.dataTransfer.files], board); } }, inp, el('strong', {}, title), el('span', {}, sub), el('span', { class: 'btn' }, 'Choose photos')); return box; };
   app.append(el('section', { class: 'wrap' }, el('h1', {}, 'Upload cards'), el('p', { class: 'lead' }, 'Whose cards are these? Pick a side, then add one photo per card.'),
-    el('div', { class: 'picks' }, pick(false, 'Normal member', 'Full points', 'm'), pick(true, 'Board member', 'Points are divided by 2', 'b')), list));
+    el('div', { class: 'picks' }, pick(false, 'Normal member', 'Full points', 'm'), pick(true, 'Board member', 'Points are divided by 2', 'b')), el('button', { class: 'byhand', onclick: () => edit(null) }, el('strong', {}, 'Add without a photo'), el('span', {}, 'Type the name and tap the routes')), list));
   const update = () => list.replaceChildren(...jobs.filter(j => !j.id || j.err || S.cards.some(c => c.id === j.id)).reverse().map(j => { const c = j.id && S.cards.find(c => c.id === j.id);
-    return el('li', { class: j.err ? 'bad' : c?.check ? 'check' : j.end ? 'ok' : '' }, c && safeImg(c.crop) ? el('img', { src: safeImg(c.crop), alt: '' }) : el('span', { class: 'noimg' }),
+    return el('li', { class: j.err ? 'bad' : c?.check ? 'check' : j.end ? 'ok' : '' }, thumb(c),
       el('div', {}, el('strong', {}, c ? who(c) : j.file.name), el('span', {}, j.err || (c ? (c.check ? c.why[0] : `${num(c.points)} points${c.board ? `, ${num(c.tickets)} tickets` : ''}`) : j.step))),
       j.err && j.retry ? el('button', { onclick: () => { Object.assign(j, { err: '', end: false, step: 'Waiting' }); update(); run(); } }, 'Try again') : c ? el('button', { class: c.check ? '' : 'quiet', onclick: () => edit(c.id) }, c.check ? 'Check it' : 'Open') : null); }));
   update(); return { update };
@@ -149,24 +150,38 @@ function cards(only) {
   app.append(el('section', { class: 'wrap' }, el('h1', {}, only ? 'Cards that need a look' : 'Point cards'), only ? el('div', { class: 'acts' }, el('p', { class: 'lead' }, 'These stay out of the raffle for now. Fix the ones you care about, or accept them all as they were read.'), allB) : null, el('div', { class: 'tools' }, el('nav', { class: 'tabs' }, t1, t2), rr, q), list));
   const update = () => { const nl = nameless().length; rr.hidden = !nl; if (!rr.disabled) rr.textContent = `Read ${plural(nl, 'missing name')}`; allB.hidden = !S.check.length; t1.textContent = `All ${S.cards.length}`; t2.textContent = `Needs a look ${S.check.length}`; t2.classList.toggle('hot', S.check.length > 0);
     const k = norm(q.value), rows = (only ? S.check : S.cards.slice().sort((a, b) => b.tickets - a.tickets)).filter(c => !k || norm(c.name).includes(k));
-    list.replaceChildren(...rows.map(c => el('li', {}, el('button', { class: 'card' + (c.check ? ' check' : '') + (c.won ? ' won' : ''), onclick: () => edit(c.id) }, safeImg(c.crop) ? el('img', { src: safeImg(c.crop), alt: '', loading: 'lazy' }) : el('span', { class: 'noimg' }),
+    list.replaceChildren(...rows.map(c => el('li', {}, el('button', { class: 'card' + (c.check ? ' check' : '') + (c.won ? ' won' : ''), onclick: () => edit(c.id) }, thumb(c),
       el('span', { class: 'who' }, el('strong', {}, who(c), c.soft.length ? el('em', {}, c.soft[0]) : null), el('span', {}, c.check ? c.why.join('. ') : c.won ? 'Already won, out of the raffle' : c.board ? `Board member, ${num(c.points)} points divided by 2` : [c.flashes.length && plural(c.flashes.length, 'flash').replace('flashs', 'flashes'), c.tops.length && plural(c.tops.length, 'top')].filter(Boolean).join(', ') || 'No routes marked')), el('span', { class: 'pts' }, el('b', {}, num(c.tickets)), ' tickets')))));
     if (!rows.length) list.append(el('li', { class: 'empty' }, !loaded ? 'Loading cards' : k ? 'No climber with that name.' : only ? 'Nothing to check. Every card is in the raffle.' : 'No cards yet. Upload the first one.')); };
   return { update };
 }
-function edit(id) {
-  const c = S.cards.find(c => c.id === id); if (!c) return; const st = {}; for (const r of ROUTES) st[r.id] = c.flashes.includes(r.id) ? 2 : c.tops.includes(r.id) ? 1 : 0; let board = !!c.board;
-  const name = el('input', { value: c.name, placeholder: 'Name on the card', autocomplete: 'off', 'aria-label': 'Name', maxLength: 60 }); name.value = c.name;
+const BLANK = { name: '', tops: [], flashes: [], routes: [], why: [], manual: true };
+function edit(id, keep = null) { // id null: a new card typed in by hand, keep: member type carried over from the last one
+  const c = id ? S.cards.find(c => c.id === id) : BLANK; if (!c) return; const st = {}; for (const r of ROUTES) st[r.id] = c.flashes.includes(r.id) ? 2 : c.tops.includes(r.id) ? 1 : 0; let board = id ? !!c.board : keep;
+  const name = el('input', { value: c.name, placeholder: c.manual ? 'Climber\u2019s name' : 'Name on the card', autocomplete: 'off', autocapitalize: 'words', 'aria-label': 'Name', maxLength: 60 }); name.value = c.name;
   const pic = el('div', { class: 'pic' }, 'Loading photo'), sum = el('p', { class: 'sum' }), words = ['not climbed', 'top', 'flash'];
   const pts = () => { const p = score(ROUTES.filter(r => st[r.id] === 1).map(r => r.id), ROUTES.filter(r => st[r.id] === 2).map(r => r.id)); sum.replaceChildren(el('b', {}, num(board ? p / 2 : p)), board ? ` tickets (${num(p)} points divided by 2)` : ' tickets'); };
   const grid = GROUPS.map(g => el('fieldset', { class: 'grp ' + g.key }, el('legend', {}, `${g.name} ${g.pts}, flash ${g.pts * 1.2}`), ROUTES.filter(r => r.g === g.key).map(r => { const b = el('button', { type: 'button', class: 'rt' + (c.check && c.routes.includes(r.id) ? ' doubt' : ''), onclick: () => { st[r.id] = (st[r.id] + 1) % 3; show(); pts(); } }), show = () => { b.dataset.s = st[r.id]; b.textContent = r.id.slice(1); b.setAttribute('aria-label', `${r.label}: ${words[st[r.id]]}`); }; show(); return b; })));
-  const seg = el('div', { class: 'seg' }); const segs = [[false, 'Normal member'], [true, 'Board member']].map(([v, t]) => el('button', { type: 'button', onclick: () => { board = v; mark(); pts(); } }, t)); const mark = () => segs.forEach((b, i) => b.setAttribute('aria-pressed', String(board === !!i))); seg.append(...segs); mark(); pts();
-  const save = el('button', { class: 'btn main', type: 'submit' }, c.check ? 'Confirm and add to raffle' : 'Save changes'), del = el('button', { type: 'button', class: 'quiet', onclick: async () => { if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = 'Press again to delete for everyone'; return; } del.disabled = true; del.textContent = 'Deleting'; try { await db.remove(c.path); for (let i = jobs.length; i--;) if (jobs[i].id === c.id) jobs.splice(i, 1); derive(); paint(); dlg.close(); toast('Card deleted'); db.removePhoto(c.id).catch(e => console.warn('photo', e)); } catch (e) { del.disabled = false; toast(e.message, true); } } }, 'Delete card');
-  dlg.className = 'editor'; dlg.replaceChildren(el('form', { onsubmit: async e => { e.preventDefault(); if (!name.value.trim() && c.why.some(w => w.startsWith('No name'))) { name.focus(); return toast('Type the climber\u2019s name first', true); } save.disabled = true; save.textContent = 'Saving';
-    try { await db.change(c.path, o => ({ ...o, name: name.value.trim(), board, tops: ROUTES.filter(r => st[r.id] === 1).map(r => r.id), flashes: ROUTES.filter(r => st[r.id] === 2).map(r => r.id), status: 'ok', doubts: [], notes: name.value.trim() ? [] : o.notes || [], routes: [], dupOk: true })); derive(); paint(); dlg.close(); toast(`${name.value.trim() || 'Card'} saved`); } catch (e) { save.disabled = false; save.textContent = 'Try saving again'; toast(e.message, true); } } },
-    el('button', { type: 'button', class: 'x', 'aria-label': 'Close', onclick: () => dlg.close() }, '\u00d7'), pic, el('div', { class: 'side' }, c.why.length ? el('ul', { class: 'why' }, c.why.map(w => el('li', {}, w))) : null, name, seg, el('p', { class: 'hint' }, 'Tap a route to change it: empty, top, flash.'), grid, sum, el('div', { class: 'acts' }, save, del))));
-  dlg.showModal(); if (c.name) dlg.querySelector('.x').focus();
-  db.photo(id).then(u => pic.replaceChildren(el('img', { src: u, alt: 'Photo of the point card', onclick: () => pic.classList.toggle('zoom') }))).catch(() => pic.textContent = 'The photo could not be loaded.');
+  const seg = el('div', { class: 'seg' }); const segs = [[false, 'Normal member'], [true, 'Board member']].map(([v, t]) => el('button', { type: 'button', onclick: () => { board = v; mark(); pts(); } }, t)); const mark = () => segs.forEach((b, i) => b.setAttribute('aria-pressed', String(board === (i === 1)))); seg.append(...segs); mark(); pts();
+  const save = el('button', { class: 'btn main', type: 'submit' }, !id ? 'Add to raffle' : c.check ? 'Confirm and add to raffle' : 'Save changes'), del = el('button', { type: 'button', class: 'quiet', onclick: async () => { if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = 'Press again to delete for everyone'; return; } del.disabled = true; del.textContent = 'Deleting'; try { await db.remove(c.path); for (let i = jobs.length; i--;) if (jobs[i].id === c.id) jobs.splice(i, 1); derive(); paint(); dlg.close(); toast('Card deleted'); if (!c.manual) db.removePhoto(c.id).catch(e => console.warn('photo', e)); } catch (e) { del.disabled = false; toast(e.message, true); } } }, 'Delete card');
+  const send = async e => {
+    e.preventDefault(); const n = name.value.trim(), tops = ROUTES.filter(r => st[r.id] === 1).map(r => r.id), flashes = ROUTES.filter(r => st[r.id] === 2).map(r => r.id), label0 = save.textContent;
+    if (!n && (c.manual || c.why.some(w => w.startsWith('No name')))) { name.focus(); return toast('Type the climber\u2019s name first', true); }
+    if (board === null) { segs[0].focus(); return toast('Choose normal member or board member', true); }
+    if (c.manual && !tops.length && !flashes.length) return toast('Tap at least one route', true);
+    save.disabled = true; save.textContent = 'Saving';
+    try {
+      if (id) { await db.change(c.path, o => ({ ...o, name: n, board, tops, flashes, status: 'ok', doubts: [], notes: n ? [] : o.notes || [], routes: [], dupOk: true })); derive(); paint(); dlg.close(); return toast(`${n || 'Card'} saved`); }
+      const key = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+      await db.create(`cards/${key}.json`, { name: n, tops, flashes, doubts: [], notes: [], routes: [], crop: '', board, status: 'ok', manual: true, at: Date.now() });
+      jobs.push({ id: key, end: true, file: { name: n } }); derive(); paint(); const made = S.cards.find(x => x.id === key); if (dlg.open) edit(null, board); // ready for the next one
+      toast(made?.check ? `${n} is saved but waits for a check: same name as another card` : `${n} added with ${plural(made?.tickets || 0, 'ticket')}`, made?.check);
+    } catch (e) { save.disabled = false; save.textContent = label0; toast(e.message, true); }
+  };
+  dlg.className = 'editor' + (c.manual ? ' solo' : ''); dlg.replaceChildren(el('form', { onsubmit: send, noValidate: true },
+    el('button', { type: 'button', class: 'x', 'aria-label': 'Close', onclick: () => dlg.close() }, '\u00d7'), c.manual ? null : pic, el('div', { class: 'side' }, c.manual ? el('h2', {}, id ? 'Added by hand' : 'Add without a photo') : null, c.why.length ? el('ul', { class: 'why' }, c.why.map(w => el('li', {}, w))) : null, name, seg, el('p', { class: 'hint' }, 'Tap a route to change it: empty, top, flash.'), grid, el('div', { class: 'foot' }, sum, el('div', { class: 'acts' }, save, id ? del : null)))));
+  if (!dlg.open) dlg.showModal(); if (!id) name.focus(); else if (c.name) dlg.querySelector('.x').focus();
+  if (!c.manual) db.photo(id).then(u => pic.replaceChildren(el('img', { src: u, alt: 'Photo of the point card', onclick: () => pic.classList.toggle('zoom') }))).catch(() => pic.textContent = 'The photo could not be loaded.');
 }
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 

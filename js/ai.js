@@ -1,5 +1,5 @@
 // Handwriting and odd-mark check with Google's Gemini. Position reading stays the source of truth for points.
-import { ROUTES } from './reader.js?v=7';
+import { ROUTES } from './reader.js?v=8';
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
 const BASE = LOCAL ? '/ai/' : 'https://generativelanguage.googleapis.com/v1beta/models/';
 // Busy models answer 503 or hang, so the quick one goes first and the others join if it is slow.
