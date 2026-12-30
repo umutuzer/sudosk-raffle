@@ -1,7 +1,7 @@
-import { GROUPS, ROUTES, read, judge, page, nameCrop, hidePhone, score } from './reader.js?v=3';
-import * as db from './db.js?v=3';
-import { ask } from './ai.js?v=3';
-import { sky, Summit, calm, seeded } from './scene.js?v=3';
+import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=4';
+import * as db from './db.js?v=4';
+import { ask } from './ai.js?v=4';
+import { sky, Summit, calm, seeded } from './scene.js?v=4';
 import { qrcode } from './qrcode.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -11,20 +11,21 @@ const plural = (n, w) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
 let tt; const toast = (m, bad) => { const t = $('#toast'); t.textContent = m; t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(tt); tt = setTimeout(() => t.className = '', bad ? 7000 : 3200); };
 const label = id => ROUTES.find(r => r.id === id)?.label || id;
 const norm = s => (s || '').toLocaleLowerCase('tr').replace(/[ıi̇]/g, 'i').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const who = c => c.name || 'Name on card';
 const safeImg = u => typeof u === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u) ? u : '';
 
 /* ---------- state worked out from the shared records ---------- */
 let S = { cards: [], draws: [], won: new Map(), inn: [], total: 0, check: [] }, loaded = false;
 function derive() {
   const f = db.files(), ids = a => (Array.isArray(a) ? a : []).filter(x => ROUTES.some(r => r.id === x));
-  const cards = Object.entries(f).filter(([p]) => p.startsWith('cards/')).map(([p, c]) => ({ ...c, path: p, id: p.slice(6, -5), name: String(c.name || ''), tops: ids(c.tops), flashes: ids(c.flashes), doubts: (c.doubts || []).map(String), routes: ids(c.routes) })).sort((a, b) => (a.at || 0) - (b.at || 0));
+  const cards = Object.entries(f).filter(([p]) => p.startsWith('cards/')).map(([p, c]) => ({ ...c, path: p, id: p.slice(6, -5), name: String(c.name || ''), tops: ids(c.tops), flashes: ids(c.flashes), doubts: (c.doubts || []).map(String), notes: (c.notes || []).map(String), routes: ids(c.routes) })).sort((a, b) => (a.at || 0) - (b.at || 0));
   const draws = Object.entries(f).filter(([p]) => p.startsWith('draws/')).map(([p, d]) => ({ ...d, path: p, seq: +p.slice(6, -5) })).sort((a, b) => a.seq - b.seq);
   const won = new Map(draws.filter(d => !d.restored).map(d => [d.card, d])), names = new Map();
   for (const c of cards) {
     c.points = score(c.tops, c.flashes); c.tickets = c.board ? c.points / 2 : c.points; c.won = won.get(c.id); c.why = c.status === 'ok' ? [] : [...c.doubts];
     const k = norm(c.name); if (k && names.has(k) && !c.dupOk) c.why.push('Same name as another card. Uploaded twice?'); else if (k) names.set(k, c);
     if (c.status !== 'ok' && !c.why.length) c.why.push('Waiting for someone to confirm it');
-    c.check = c.why.length > 0;
+    c.check = c.why.length > 0; c.soft = !c.check && !c.won ? c.notes : [];
   }
   const inn = cards.filter(c => !c.check && !c.won && c.tickets > 0);
   S = { cards, draws, won, inn, total: inn.reduce((s, c) => s + c.tickets, 0), check: cards.filter(c => c.check) };
@@ -86,7 +87,7 @@ function upload() {
     el('div', { class: 'picks' }, pick(false, 'Normal member', 'Full points', 'm'), pick(true, 'Board member', 'Points are divided by 2', 'b')), list));
   const update = () => list.replaceChildren(...jobs.slice().reverse().map(j => { const c = j.id && S.cards.find(c => c.id === j.id);
     return el('li', { class: j.err ? 'bad' : c?.check ? 'check' : j.end ? 'ok' : '' }, c && safeImg(c.crop) ? el('img', { src: safeImg(c.crop), alt: '' }) : el('span', { class: 'noimg' }),
-      el('div', {}, el('strong', {}, c ? c.name || 'No name read' : j.file.name), el('span', {}, j.err || (c ? (c.check ? c.why[0] : `${num(c.points)} points${c.board ? `, ${num(c.tickets)} tickets` : ''}`) : j.step))),
+      el('div', {}, el('strong', {}, c ? who(c) : j.file.name), el('span', {}, j.err || (c ? (c.check ? c.why[0] : `${num(c.points)} points${c.board ? `, ${num(c.tickets)} tickets` : ''}`) : j.step))),
       j.err && j.retry ? el('button', { onclick: () => { Object.assign(j, { err: '', end: false, step: 'Waiting' }); update(); run(); } }, 'Try again') : c ? el('button', { class: c.check ? '' : 'quiet', onclick: () => edit(c.id) }, c.check ? 'Check it' : 'Open') : null); }));
   update(); return { update };
 }
@@ -103,16 +104,20 @@ async function pixels(file) {
 export async function analyse(file, key, step = () => {}) {
   const { img, c } = await pixels(file); await step('Finding the boxes');
   const r = read(img); let card, photo, crop = '', aiPage, aiName;
-  if (r.ok) { const j = judge(r), p = page(img, r.h); photo = toUrl(p, .74); crop = toUrl(nameCrop(img, r.h, 420), .7); aiPage = toUrl(hidePhone(p), .85); aiName = toUrl(nameCrop(img, r.h, 900), .85); card = { name: '', tops: j.tops, flashes: j.flashes, doubts: j.doubts, routes: j.routes }; }
-  else { const k = Math.min(1, 1200 / Math.max(c.width, c.height)), s = canvasOf(c.width * k | 0, c.height * k | 0); s.getContext('2d').drawImage(c, 0, 0, s.width, s.height); photo = s.toDataURL('image/jpeg', .74); card = { name: '', tops: [], flashes: [], doubts: ['The card could not be lined up. Fill it in by hand or upload a flatter photo.'], routes: [] }; }
-  if (key && r.ok) { await step('Reading the name'); try {
-    const a = await ask(key, aiName, aiPage), st = (t, f, id) => f.includes(id) ? 2 : t.includes(id) ? 1 : 0; card.ai = a.model; card.name = a.name;
-    if (!a.name) card.doubts.push('No name found on the card'); else if (!a.sure) card.doubts.push('Name is hard to read');
-    const diff = ROUTES.filter(x => st(card.tops, card.flashes, x.id) !== st(a.top, a.flash, x.id)).map(x => x.id), canc = a.cancelled.filter(id => !card.routes.includes(id) && st(card.tops, card.flashes, id));
-    if (canc.length) { card.doubts.push(`${canc.map(label).join(', ')}: looks cancelled`); card.routes.push(...canc); }
-    const d = diff.filter(id => !card.routes.includes(id)); if (d.length > 5) card.doubts.push('The two readings of this card differ a lot'); else if (d.length) { card.doubts.push(`${d.map(label).join(', ')}: the two readings differ`); card.routes.push(...d); }
-    if (a.note) card.doubts.push('Written on the card: ' + a.note);
-  } catch (e) { console.warn('AI', e); card.doubts.push('Name needs typing (AI reading was not available)'); } } else if (r.ok) card.doubts.push('Name needs typing');
+  let j;
+  if (r.ok) { const p = page(img, r.h); j = judge(r); photo = toUrl(p, .74); crop = toUrl(nameCrop(img, r.h, 420), .7); aiPage = toUrl(hidePhone(p), .85); aiName = toUrl(nameCrop(img, r.h, 900), .85); card = { name: '', tops: j.tops, flashes: j.flashes, doubts: j.doubts, notes: [], routes: j.routes }; }
+  else { const k = Math.min(1, 1200 / Math.max(c.width, c.height)), s = canvasOf(c.width * k | 0, c.height * k | 0); s.getContext('2d').drawImage(c, 0, 0, s.width, s.height); photo = s.toDataURL('image/jpeg', .74); card = { name: '', tops: [], flashes: [], doubts: ['The card could not be lined up. Fill it in by hand or upload a flatter photo.'], notes: [], routes: [] }; return { card, photo, crop }; }
+  let a = null; if (key) { await step('Reading the name'); try { a = await ask(key, aiName, aiPage); } catch (e) { console.warn('AI', e); } }
+  const st = (t, f, id) => f.includes(id) ? 2 : t.includes(id) ? 1 : 0;
+  if (a) {
+    card.ai = a.model; card.name = a.name; if (!a.name) card.doubts.push('No name found on the card'); else if (!a.sure) card.notes.push('Name is hard to read');
+    const differ = id => st(card.tops, card.flashes, id) !== st(a.top, a.flash, id);
+    j.faint = j.faint.filter(f => differ(f.id)); // second reading agrees: settled
+    const odd = [...j.unclear].filter(id => differ(id) && !j.faint.some(f => f.id === id)); if (odd.length) { card.doubts.push(`${odd.map(label).join(', ')}: unclear mark`); card.routes.push(...odd); }
+    const canc = a.cancelled.filter(id => !card.routes.includes(id) && st(card.tops, card.flashes, id)); if (canc.length && canc.length <= 4) { card.doubts.push(`${canc.map(label).join(', ')}: looks cancelled`); card.routes.push(...canc); }
+    if (a.note) card.notes.push('Written on the card: ' + a.note);
+  } else if (nameInk(img, r.h) < .0012) card.doubts.push('No name found on the card'); else card.notes.push('Name not typed yet');
+  card.doubts.push(...j.faint.map(f => f.text));
   return { card, photo, crop };
 }
 async function handle(j) {
@@ -125,12 +130,16 @@ async function handle(j) {
 
 /* ---------- cards ---------- */
 function cards(only) {
+  const allB = el('button', { class: 'btn main', onclick: async () => {
+    const ok = S.check.filter(c => c.tickets > 0 && !c.why.some(w => w.startsWith('Same name'))); if (!ok.length) return toast('The rest need a person: a possible double upload, or no routes read.', true);
+    if (!allB.dataset.sure) { allB.dataset.sure = 1; allB.textContent = `Press again to add ${plural(ok.length, 'card')}`; setTimeout(() => { delete allB.dataset.sure; allB.textContent = 'Accept all as read'; }, 4000); return; }
+    allB.disabled = true; let n = 0; for (const c of ok) { allB.textContent = `Adding ${++n} of ${ok.length}`; try { await db.change(c.path, o => ({ ...o, status: 'ok', notes: [...(o.notes || []), ...(o.name ? [] : ['Name not typed yet'])].slice(0, 2), doubts: [] })); } catch (e) { toast(e.message, true); break; } } derive(); paint(); allB.disabled = false; delete allB.dataset.sure; allB.textContent = 'Accept all as read'; toast(`${plural(ok.length, 'card')} added to the raffle`); } }, 'Accept all as read');
   const list = el('ul', { class: 'cards' }), q = el('input', { type: 'search', placeholder: 'Find a climber', 'aria-label': 'Find a climber', oninput: () => update() }), t1 = el('a', { href: '#/cards', class: only ? '' : 'on' }), t2 = el('a', { href: '#/check', class: only ? 'on' : '' });
-  app.append(el('section', { class: 'wrap' }, el('h1', {}, only ? 'Cards that need a look' : 'Point cards'), only ? el('p', { class: 'lead' }, 'These stay out of the raffle until someone checks the photo and confirms the points.') : null, el('div', { class: 'tools' }, el('nav', { class: 'tabs' }, t1, t2), q), list));
-  const update = () => { t1.textContent = `All ${S.cards.length}`; t2.textContent = `Needs a look ${S.check.length}`; t2.classList.toggle('hot', S.check.length > 0);
+  app.append(el('section', { class: 'wrap' }, el('h1', {}, only ? 'Cards that need a look' : 'Point cards'), only ? el('div', { class: 'acts' }, el('p', { class: 'lead' }, 'These stay out of the raffle for now. Fix the ones you care about, or accept them all as they were read.'), allB) : null, el('div', { class: 'tools' }, el('nav', { class: 'tabs' }, t1, t2), q), list));
+  const update = () => { allB.hidden = !S.check.length; t1.textContent = `All ${S.cards.length}`; t2.textContent = `Needs a look ${S.check.length}`; t2.classList.toggle('hot', S.check.length > 0);
     const k = norm(q.value), rows = (only ? S.check : S.cards.slice().sort((a, b) => b.tickets - a.tickets)).filter(c => !k || norm(c.name).includes(k));
     list.replaceChildren(...rows.map(c => el('li', {}, el('button', { class: 'card' + (c.check ? ' check' : '') + (c.won ? ' won' : ''), onclick: () => edit(c.id) }, safeImg(c.crop) ? el('img', { src: safeImg(c.crop), alt: '', loading: 'lazy' }) : el('span', { class: 'noimg' }),
-      el('span', { class: 'who' }, el('strong', {}, c.name || 'No name yet'), el('span', {}, c.check ? c.why.join('. ') : c.won ? 'Already won, out of the raffle' : c.board ? `Board member, ${num(c.points)} points divided by 2` : [c.flashes.length && plural(c.flashes.length, 'flash').replace('flashs', 'flashes'), c.tops.length && plural(c.tops.length, 'top')].filter(Boolean).join(', ') || 'No routes marked')), el('span', { class: 'pts' }, el('b', {}, num(c.tickets)), ' tickets')))));
+      el('span', { class: 'who' }, el('strong', {}, who(c), c.soft.length ? el('em', {}, c.soft[0]) : null), el('span', {}, c.check ? c.why.join('. ') : c.won ? 'Already won, out of the raffle' : c.board ? `Board member, ${num(c.points)} points divided by 2` : [c.flashes.length && plural(c.flashes.length, 'flash').replace('flashs', 'flashes'), c.tops.length && plural(c.tops.length, 'top')].filter(Boolean).join(', ') || 'No routes marked')), el('span', { class: 'pts' }, el('b', {}, num(c.tickets)), ' tickets')))));
     if (!rows.length) list.append(el('li', { class: 'empty' }, !loaded ? 'Loading cards' : k ? 'No climber with that name.' : only ? 'Nothing to check. Every card is in the raffle.' : 'No cards yet. Upload the first one.')); };
   return { update };
 }
@@ -142,8 +151,8 @@ function edit(id) {
   const grid = GROUPS.map(g => el('fieldset', { class: 'grp ' + g.key }, el('legend', {}, `${g.name} ${g.pts}, flash ${g.pts * 1.2}`), ROUTES.filter(r => r.g === g.key).map(r => { const b = el('button', { type: 'button', class: 'rt' + (c.check && c.routes.includes(r.id) ? ' doubt' : ''), onclick: () => { st[r.id] = (st[r.id] + 1) % 3; show(); pts(); } }), show = () => { b.dataset.s = st[r.id]; b.textContent = r.id.slice(1); b.setAttribute('aria-label', `${r.label}: ${words[st[r.id]]}`); }; show(); return b; })));
   const seg = el('div', { class: 'seg' }); const segs = [[false, 'Normal member'], [true, 'Board member']].map(([v, t]) => el('button', { type: 'button', onclick: () => { board = v; mark(); pts(); } }, t)); const mark = () => segs.forEach((b, i) => b.setAttribute('aria-pressed', String(board === !!i))); seg.append(...segs); mark(); pts();
   const save = el('button', { class: 'btn main', type: 'submit' }, c.check ? 'Confirm and add to raffle' : 'Save changes'), del = el('button', { type: 'button', class: 'quiet', onclick: async () => { if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = 'Press again to delete for everyone'; return; } del.disabled = true; try { await db.remove(c.path); derive(); paint(); dlg.close(); toast('Card deleted'); } catch (e) { del.disabled = false; toast(e.message, true); } } }, 'Delete card');
-  dlg.className = 'editor'; dlg.replaceChildren(el('form', { onsubmit: async e => { e.preventDefault(); if (!name.value.trim()) { name.focus(); return toast('Type the climber\u2019s name first', true); } save.disabled = true; save.textContent = 'Saving';
-    try { await db.change(c.path, o => ({ ...o, name: name.value.trim(), board, tops: ROUTES.filter(r => st[r.id] === 1).map(r => r.id), flashes: ROUTES.filter(r => st[r.id] === 2).map(r => r.id), status: 'ok', doubts: [], routes: [], dupOk: true })); derive(); paint(); dlg.close(); toast(`${name.value.trim()} saved`); } catch (e) { save.disabled = false; save.textContent = 'Try saving again'; toast(e.message, true); } } },
+  dlg.className = 'editor'; dlg.replaceChildren(el('form', { onsubmit: async e => { e.preventDefault(); if (!name.value.trim() && c.why.some(w => w.startsWith('No name'))) { name.focus(); return toast('Type the climber\u2019s name first', true); } save.disabled = true; save.textContent = 'Saving';
+    try { await db.change(c.path, o => ({ ...o, name: name.value.trim(), board, tops: ROUTES.filter(r => st[r.id] === 1).map(r => r.id), flashes: ROUTES.filter(r => st[r.id] === 2).map(r => r.id), status: 'ok', doubts: [], notes: name.value.trim() ? [] : o.notes || [], routes: [], dupOk: true })); derive(); paint(); dlg.close(); toast(`${name.value.trim() || 'Card'} saved`); } catch (e) { save.disabled = false; save.textContent = 'Try saving again'; toast(e.message, true); } } },
     el('button', { type: 'button', class: 'x', 'aria-label': 'Close', onclick: () => dlg.close() }, '\u00d7'), pic, el('div', { class: 'side' }, c.why.length ? el('ul', { class: 'why' }, c.why.map(w => el('li', {}, w))) : null, name, seg, el('p', { class: 'hint' }, 'Tap a route to change it: empty, top, flash.'), grid, sum, el('div', { class: 'acts' }, save, del))));
   dlg.showModal(); if (c.name) dlg.querySelector('.x').focus();
   db.photo(id).then(u => pic.replaceChildren(el('img', { src: u, alt: 'Photo of the point card', onclick: () => pic.classList.toggle('zoom') }))).catch(() => pic.textContent = 'The photo could not be loaded.');
@@ -163,18 +172,18 @@ function raffle() {
     try {
       await db.sync(); derive(); paint(); if (!S.inn.length) throw new Error('Nobody is in the raffle yet.');
       const pool = S.inn.slice(), total = S.total, ticket = pickTicket(total); let n = ticket, w; for (w of pool) { if (n < w.tickets) break; n -= w.tickets; }
-      sc.setPeople(pool); const seq = Math.max(0, ...S.draws.map(d => d.seq)) + 1, path = `draws/${String(seq).padStart(4, '0')}.json`; hide = path; mine[path] = 1;
-      try { await db.create(path, { card: w.id, name: w.name, tickets: w.tickets, ticket: ticket + 1, total, at: Date.now() }); } catch (e) { hide = null; if (e.status === 422 || e.status === 409) { await refresh(true); throw new Error('Someone else just drew a winner. The list is updated, press again for the next one.'); } throw e; }
+      sc.setPeople(pool.map(p => ({ ...p, name: who(p) }))); const seq = Math.max(0, ...S.draws.map(d => d.seq)) + 1, path = `draws/${String(seq).padStart(4, '0')}.json`; hide = path; mine[path] = 1;
+      try { await db.create(path, { card: w.id, name: who(w), tickets: w.tickets, ticket: ticket + 1, total, at: Date.now() }); } catch (e) { hide = null; if (e.status === 422 || e.status === 409) { await refresh(true); throw new Error('Someone else just drew a winner. The list is updated, press again for the next one.'); } throw e; }
       derive(); skip.hidden = false; const climb = sc.push(w.id); paint(); await climb; skip.hidden = true; hide = null; derive();
-      res.replaceChildren(el('p', {}, 'First to the summit'), el('h2', {}, w.name), el('p', {}, `${num(w.tickets)} of ${num(total)} tickets. Happy New Year!`)); res.className = 'res on';
+      res.replaceChildren(el('p', {}, 'First to the summit'), w.name ? el('h2', {}, w.name) : safeImg(w.crop) ? el('img', { class: 'hand', src: safeImg(w.crop), alt: 'Handwritten name on the card' }) : el('h2', {}, who(w)), el('p', {}, `${num(w.tickets)} of ${num(total)} tickets. Happy New Year!`)); res.className = 'res on';
     } catch (e) { toast(e.message, true); skip.hidden = true; sc.reset(); } finally { busy = false; drawB.disabled = false; drawB.textContent = 'Draw the next winner'; paint(); }
   }
   async function back(ds) { if (!ds.length || busy) return; undo.disabled = all.disabled = true; try { for (const d of ds) await db.change(d.path, o => ({ ...o, restored: true })); res.replaceChildren(); res.className = 'res'; sc.reset(); toast(ds.length === 1 ? `${ds[0].name} is back in the raffle` : 'Everyone is back in the raffle'); } catch (e) { toast(e.message, true); } derive(); paint(); }
   function update() {
-    sc.setPeople(S.inn); const act = S.draws.filter(d => !d.restored && d.path !== hide && (d.path in mine || Date.now() - d.at > 14000)); // other phones wait for the reveal
+    sc.setPeople(S.inn.map(p => ({ ...p, name: who(p) }))); const act = S.draws.filter(d => !d.restored && d.path !== hide && (d.path in mine || Date.now() - d.at > 14000)); // other phones wait for the reveal
     info.replaceChildren(el('b', {}, num(S.inn.length + (hide ? 1 : 0))), ' climbers, ', el('b', {}, num(S.total + (hide ? S.draws.find(d => d.path === hide)?.tickets || 0 : 0))), ' tickets', S.check.length ? el('a', { href: '#/check' }, `${plural(S.check.length, 'card')} not in yet`) : '');
     drawB.hidden = busy; drawB.disabled = busy || !S.inn.length; undo.hidden = all.hidden = !act.length; undo.disabled = all.disabled = busy;
-    list.replaceChildren(...act.map(d => el('li', {}, el('strong', {}, String(d.name)), el('span', {}, `${num(+d.tickets || 0)} tickets`), el('button', { class: 'quiet', disabled: busy, onclick: () => back([d]) }, 'Put back'))));
+    list.replaceChildren(...act.map(d => el('li', {}, S.cards.find(c => c.id === d.card && !c.name && safeImg(c.crop)) ? el('img', { src: safeImg(S.cards.find(c => c.id === d.card).crop), alt: 'Handwritten name' }) : el('strong', {}, S.cards.find(c => c.id === d.card)?.name || String(d.name)), el('span', {}, `${num(+d.tickets || 0)} tickets`), el('button', { class: 'quiet', disabled: busy, onclick: () => back([d]) }, 'Put back'))));
   }
   return { update, stop: () => sc.stop() };
 }
@@ -189,7 +198,7 @@ function invite() {
 $('#invite').onclick = invite;
 function setup() {
   const box = (title, text, ph, ok, go) => { const i = el('input', { type: 'password', placeholder: ph, autocomplete: 'off', 'aria-label': title }), b = el('button', { class: 'btn', type: 'submit' }, 'Save'), s = el('p', { class: 'state' }, ok()); return el('form', { class: 'set', onsubmit: async e => { e.preventDefault(); const v = i.value.trim(); if (!v) return i.focus(); b.disabled = true; s.textContent = 'Checking'; try { await go(v); i.value = ''; s.textContent = ok(); } catch (e) { s.textContent = e.message; } b.disabled = false; } }, el('h2', {}, title), el('p', {}, text), el('div', { class: 'row' }, i, b), s); };
-  const ai = box('AI key', 'Reads the handwritten names and double-checks odd marks. The free Google AI Studio key works.', 'Paste the key', () => db.files()['config.json']?.gemini ? 'Working. Names are read automatically.' : 'Not set. Names have to be typed by hand.', async v => { if (!db.store.token) throw new Error('Save the database token first.'); const c = canvasOf(300, 90), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 300, 90); x.fillStyle = '#123'; x.font = '40px cursive'; x.fillText('Umut', 60, 60); const u = c.toDataURL('image/jpeg'); await ask(v, u, u); await db.change('config.json', o => ({ ...o, gemini: v })); });
+  const ai = box('AI key', 'Reads the handwritten names and double-checks odd marks. The free Google AI Studio key works.', 'Paste the key', () => db.files()['config.json']?.gemini ? 'Working. Names are read automatically.' : 'Not set. Handwritten names are shown as pictures instead of text.', async v => { if (!db.store.token) throw new Error('Save the database token first.'); const c = canvasOf(300, 90), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 300, 90); x.fillStyle = '#123'; x.font = '40px cursive'; x.fillText('Umut', 60, 60); const u = c.toDataURL('image/jpeg'); await ask(v, u, u); await db.change('config.json', o => ({ ...o, gemini: v })); });
   app.append(el('section', { class: 'wrap narrow' }, el('h1', {}, 'Raffle settings'), box('Database token', 'Lets this site save cards in the private sudosk-raffle-data repository.', 'Paste the GitHub token', () => db.store.token ? 'Connected on this device.' : 'Not connected yet.', async v => { await db.check(v); db.store.token = v; loaded = false; await refresh(true); }), ai, el('button', { class: 'btn main', onclick: () => db.store.token ? invite() : toast('Save the database token first', true) }, 'Show the invite link')));
   return { update() { const s = ai.querySelector('.state'); if (s.textContent.startsWith('Not set') && db.files()['config.json']?.gemini) s.textContent = 'Working. Names are read automatically.'; } };
 }

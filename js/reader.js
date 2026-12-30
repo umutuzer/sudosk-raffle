@@ -125,14 +125,14 @@ export function read(img) { // img: {data(RGBA), width, height}
   return { ok: true, found: al.n, h, cells };
 }
 
-const LOW = .035, HIGH = .09;
+const LOW = .05, HIGH = .09;
 export function judge(r) { // turns ink measurements into marks plus reasons for doubt
-  const marks = {}, doubts = [], routes = new Set(), lab = id => ROUTES.find(x => x.id === id).label;
+  const marks = {}, doubts = [], faint = [], routes = new Set(), lab = id => ROUTES.find(x => x.id === id).label;
   const on = r.cells.filter(c => c.f >= HIGH), mf = med(on.map(c => c.f));
   for (const c of r.cells) {
     marks[c.id] ??= { top: false, flash: false };
     if (c.f >= HIGH) marks[c.id][c.kind] = true;
-    else if (c.f > LOW) { routes.add(c.id); doubts.push(`${lab(c.id)} ${c.kind}: very faint mark`); }
+    else if (c.f > LOW) { routes.add(c.id); faint.push({ id: c.id, text: `${lab(c.id)} ${c.kind}: very faint mark` }); }
     if (c.f > .78 && mf < .6 && on.length >= 4) { routes.add(c.id); doubts.push(`${lab(c.id)} ${c.kind}: scribbled over, maybe cancelled`); }
   }
   const m = Object.entries(marks), both = m.filter(([, v]) => v.top && v.flash).length;
@@ -140,7 +140,7 @@ export function judge(r) { // turns ink measurements into marks plus reasons for
   if (both >= 3) for (const c of r.cells) if (c.kind === 'flash' && marks[c.id].flash && !marks[c.id].top && c.f > mf * 1.4 && !routes.has(c.id)) { routes.add(c.id); doubts.push(`${lab(c.id)} flash: marked differently from the rest, maybe cancelled`); }
   if (!on.length) doubts.push('No marks found on the card');
   if (r.found < 58) doubts.push('Photo is hard to line up (blurred, cropped or folded)');
-  return { tops: m.filter(([, v]) => v.top && !v.flash).map(([k]) => k), flashes: m.filter(([, v]) => v.flash).map(([k]) => k), doubts, routes: [...routes] };
+  return { tops: m.filter(([, v]) => v.top && !v.flash).map(([k]) => k), flashes: m.filter(([, v]) => v.flash).map(([k]) => k), doubts, faint, routes: [...routes], unclear: new Set(r.cells.filter(c => c.f > .02 && c.f < .2).map(c => c.id)) };
 }
 
 export function warp(img, h, reg, out) { // flattened crop of a layout region
@@ -155,6 +155,12 @@ export function warp(img, h, reg, out) { // flattened crop of a layout region
 }
 export const page = (img, h) => warp(img, h, PAGE, 1080);
 export const nameCrop = (img, h, w = 520) => warp(img, h, NAME, w);
+export function nameInk(img, h, reg = { x0: -3.9, y0: -5.5, x1: 8.6, y1: -3.85 }) { // share of pen strokes in the name field, printed label left out
+  const w = warp(img, h, reg, 500), W = 500, H = w.height, L = new Float32Array(W * H), R = 14; let ink = 0;
+  for (let i = 0; i < W * H; i++) L[i] = w.data[i * 4] + w.data[i * 4 + 1] + w.data[i * 4 + 2];
+  for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { let top = 0; for (const [dx, dy] of [[-R, 0], [R, 0], [0, -R], [0, R], [-R, -R], [R, R]]) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < W && Y < H) top += L[Y * W + X] > L[y * W + x] * 1.22 ? 1 : 0; } if (top >= 3) ink++; }
+  return ink / (W * H / 4);
+}
 export function hidePhone(p) { // blank the phone field before a picture goes to the AI
   const k = p.width / (PAGE.x1 - PAGE.x0), d = new Uint8ClampedArray(p.data);
   for (let y = Math.round((PHONE.y0 - PAGE.y0) * k); y < (PHONE.y1 - PAGE.y0) * k; y++) for (let x = Math.round((PHONE.x0 - PAGE.x0) * k); x < p.width; x++) d.fill(255, (y * p.width + x) * 4, (y * p.width + x) * 4 + 4);
