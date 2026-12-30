@@ -1,7 +1,7 @@
-import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=10';
-import * as db from './db.js?v=10';
-import { ask, askName, checkKey } from './ai.js?v=10';
-import { sky, Summit, calm, seeded } from './scene.js?v=10';
+import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=11';
+import * as db from './db.js?v=11';
+import { ask, askName, checkKey } from './ai.js?v=11';
+import { sky, Summit, calm, seeded } from './scene.js?v=11';
 import { qrcode } from './qrcode.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -32,9 +32,10 @@ function derive() {
   S = { cards, draws, won, inn, total: inn.reduce((s, c) => s + c.tickets, 0), check: cards.filter(c => c.check) };
 }
 let syncing;
+let trouble = '';
 async function refresh(force) {
   if (!db.store.token) return; if (syncing) return syncing;
-  syncing = (async () => { try { const ch = await db.sync(); if (ch || !loaded || force) { loaded = true; derive(); paint(); } $('#count').classList.remove('off'); } catch (e) { if (e.status === 401 || e.status === 404 && !loaded) { gate(e.message); } else if (e.status !== undefined) { $('#count').classList.add('off'); if (force) toast(e.message, true); } else console.error(e); } finally { syncing = null; } })();
+  syncing = (async () => { try { const ch = await db.sync(); trouble = ''; if (ch || !loaded || force) { loaded = true; derive(); paint(); } $('#count').classList.remove('off'); } catch (e) { if (e.status === 401 || e.status === 404 && !loaded) { gate(e.message); } else if (e.status !== undefined) { $('#count').classList.add('off'); trouble = e.message; if (!loaded) paint(); if (force) toast(e.message, true); } else console.error(e); } finally { syncing = null; } })();
   return syncing;
 }
 setInterval(() => { if (!document.hidden) refresh(); }, 6000); document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
@@ -74,7 +75,7 @@ function home() {
       R('#/upload', 'r1', 5, '#5b86b5', '#4a719f', 'Upload cards', 'Photograph point cards, one or many at a time'),
       R('#/raffle', 'r2', 12, '#f0596c', '#d94560', 'Draw a winner', left),
       R('#/cards', 'r3', 21, '#9c2756', '#7f1f4e', 'Point cards', note))));
-  return { update() { big.textContent = num(S.inn.length); n1.textContent = S.inn.length === 1 ? ' climber with ' : ' climbers with '; tix.textContent = num(S.total); n2.textContent = S.total === 1 ? ' ticket' : ' tickets'; left.textContent = S.won.size ? `${plural(S.won.size, 'winner')} so far` : 'One point is one ticket'; note.textContent = S.check.length ? `${plural(S.cards.length, 'card')}, ${S.check.length} ${S.check.length === 1 ? 'needs' : 'need'} a look` : plural(S.cards.length, 'card'); note.classList.toggle('hot', S.check.length > 0); } };
+  return { update() { if (!loaded) { big.textContent = trouble ? 'Not connected' : 'Loading the cards'; n1.textContent = trouble ? '. ' + trouble : ', one moment'; tix.textContent = n2.textContent = note.textContent = ''; return; } big.textContent = num(S.inn.length); n1.textContent = S.inn.length === 1 ? ' climber with ' : ' climbers with '; tix.textContent = num(S.total); n2.textContent = S.total === 1 ? ' ticket' : ' tickets'; left.textContent = S.won.size ? `${plural(S.won.size, 'winner')} so far` : 'One point is one ticket'; note.textContent = S.check.length ? `${plural(S.cards.length, 'card')}, ${S.check.length} ${S.check.length === 1 ? 'needs' : 'need'} a look` : plural(S.cards.length, 'card'); note.classList.toggle('hot', S.check.length > 0); } };
 }
 
 /* ---------- upload ---------- */
@@ -207,7 +208,7 @@ function raffle() {
   async function back(ds) { if (!ds.length || busy) return; undo.disabled = all.disabled = true; try { for (const d of ds) await db.change(d.path, o => ({ ...o, restored: true })); res.replaceChildren(); res.className = 'res'; sc.reset(); toast(ds.length === 1 ? `${ds[0].name} is back in the raffle` : 'Everyone is back in the raffle'); } catch (e) { toast(e.message, true); } derive(); paint(); }
   function update() {
     sc.setPeople(S.inn.map(p => ({ ...p, name: who(p) }))); const act = S.draws.filter(d => !d.restored && d.path !== hide && (d.path in mine || Date.now() - d.at > 14000)); // other phones wait for the reveal
-    info.replaceChildren(el('b', {}, num(S.inn.length + (hide ? 1 : 0))), ' climbers, ', el('b', {}, num(S.total + (hide ? S.draws.find(d => d.path === hide)?.tickets || 0 : 0))), ' tickets', S.check.length ? el('a', { href: '#/check' }, `${plural(S.check.length, 'card')} not in yet`) : '');
+    if (!loaded) info.textContent = trouble || 'Loading the cards, one moment'; else info.replaceChildren(el('b', {}, num(S.inn.length + (hide ? 1 : 0))), ' climbers, ', el('b', {}, num(S.total + (hide ? S.draws.find(d => d.path === hide)?.tickets || 0 : 0))), ' tickets', S.check.length ? el('a', { href: '#/check' }, `${plural(S.check.length, 'card')} not in yet`) : '');
     drawB.hidden = busy; drawB.disabled = busy || !S.inn.length; undo.hidden = all.hidden = !act.length; undo.disabled = all.disabled = busy;
     list.replaceChildren(...act.map(d => el('li', {}, S.cards.find(c => c.id === d.card && !c.name && safeImg(c.crop)) ? el('img', { src: safeImg(S.cards.find(c => c.id === d.card).crop), alt: 'Handwritten name' }) : el('strong', {}, S.cards.find(c => c.id === d.card)?.name || String(d.name)), el('span', {}, `${num(+d.tickets || 0)} tickets`), el('button', { class: 'quiet', disabled: busy, onclick: () => back([d]) }, 'Put back'))));
   }
