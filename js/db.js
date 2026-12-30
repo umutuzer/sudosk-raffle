@@ -19,6 +19,9 @@ async function call(path, opt = {}, token = store.token) {
 export const check = token => call('/contents', {}, token);
 
 let etag = '', shas = {}; const data = {};
+// Records already downloaded on this device, so opening the page again is quick. The key file is never kept.
+const CACHE = 'sudosk-raffle-cards'; let kept = {}; try { kept = JSON.parse(localStorage.getItem(CACHE)) || {}; } catch {}
+const keep = () => { try { localStorage.setItem(CACHE, JSON.stringify(Object.fromEntries(Object.keys(data).filter(p => p !== 'config.json').map(p => [p, [shas[p], data[p]]])))); } catch {} };
 export const files = () => data;
 export async function sync() { // resolves true when something changed
   const r = await call('/git/trees/main?recursive=1', etag ? { headers: { 'If-None-Match': etag } } : {});
@@ -26,10 +29,10 @@ export async function sync() { // resolves true when something changed
   const tag = r.headers.get('etag') || '', tree = (await r.json()).tree.filter(f => f.type === 'blob' && /^(cards|draws)\/.+\.json$|^config\.json$/.test(f.path));
   for (const [p, r] of recent) if (Date.now() > r.until) recent.delete(p);
   const stale = p => recent.has(p), todo = tree.filter(f => shas[f.path] !== f.sha && !stale(f.path)), live = new Set(tree.map(f => f.path)); let ch = false, bad = false;
-  await Promise.all(Array.from({ length: 6 }, async () => { let f; while ((f = todo.pop())) { try { const b = await (await call('/git/blobs/' + f.sha)).json(); data[f.path] = JSON.parse(un64(b.content)); shas[f.path] = f.sha; ch = true; } catch (e) { bad = true; if (e.status === 401) throw e; } } }));
+  await Promise.all(Array.from({ length: 16 }, async () => { let f; while ((f = todo.pop())) { try { if (kept[f.path]?.[0] === f.sha) { data[f.path] = kept[f.path][1]; shas[f.path] = f.sha; ch = true; continue; } const b = await (await call('/git/blobs/' + f.sha)).json(); data[f.path] = JSON.parse(un64(b.content)); shas[f.path] = f.sha; ch = true; } catch (e) { bad = true; if (e.status === 401) throw e; } } }));
   for (const p of Object.keys(data)) if (!live.has(p) && !fresh.has(p) && !stale(p)) { delete data[p]; delete shas[p]; ch = true; }
   for (const p of live) fresh.delete(p);
-  etag = bad || recent.size ? '' : tag; return ch;
+  etag = bad || recent.size ? '' : tag; kept = {}; if (ch) keep(); return ch;
 }
 const recent = new Map(), touch = p => recent.set(p, { until: Date.now() + 15000 }); // GitHub's listing can lag behind our own edits for a few seconds
 const fresh = new Set(); // written here, may not be in GitHub's listing yet
