@@ -1,7 +1,7 @@
-import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=4';
-import * as db from './db.js?v=4';
-import { ask } from './ai.js?v=4';
-import { sky, Summit, calm, seeded } from './scene.js?v=4';
+import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=5';
+import * as db from './db.js?v=5';
+import { ask } from './ai.js?v=5';
+import { sky, Summit, calm, seeded } from './scene.js?v=5';
 import { qrcode } from './qrcode.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');

@@ -14,7 +14,9 @@ const Y0 = { G: 0, Y: 11.652, B: -0.024, R: 13.66 };
 const TPL = [];
 for (const g of GROUPS) for (let i = 0; i < g.n; i++) for (const k of [0, 1])
   TPL.push({ id: g.key + (i + 1), kind: k ? 'flash' : 'top', x: X[g.key === 'G' || g.key === 'Y' ? 'l' : 'r'][k], y: Y0[g.key] + i });
-TPL.push({ x: 8.026, y: -6.941 }, { x: 8.026, y: -6.103 });
+TPL.push({ x: 8.026, y: -6.941, kind: 'top' }, { x: 8.026, y: -6.103, kind: 'flash' });
+// Spots just above and below each table: a box here means the fit is a row off.
+const NEG = GROUPS.flatMap(g => X[g.key === 'G' || g.key === 'Y' ? 'l' : 'r'].flatMap(x => [{ x, y: Y0[g.key] - 1, kind: x === 0 || x === 13.26 ? 'top' : 'flash' }, { x, y: Y0[g.key] + g.n, kind: x === 0 || x === 13.26 ? 'top' : 'flash' }]));
 const PAGE = { x0: -7.2, y0: -9, x1: 21.9, y1: 31.4 };
 const NAME = { x0: -6.0, y0: -6.0, x1: 9.7, y1: -2.75 };
 const PHONE = { x0: 9.95, y0: -5.6, x1: 21.9, y1: -2.75 };
@@ -59,26 +61,44 @@ function candidates(img, gray) {
     const w = x1 - x0 + 1, h = y1 - y0 + 1;
     if (w >= lo && w <= hi && h >= lo && h <= hi && w / h > .74 && w / h < 1.35) out.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, s: (w + h) / 2 });
   }
-  return out;
+  return { out, ink };
 }
 
-function align(c) {
-  const near = (x, y, thr) => { let b = null, d = thr * thr; for (const p of c) { const e = (p.x - x) ** 2 + (p.y - y) ** 2; if (e < d) { d = e; b = p; } } return b; };
+// How much of a printed box outline is really there, whatever is drawn inside it (0 to 1).
+const RING = { top: [], flash: [] };
+for (let i = -3; i <= 3; i++) for (const e of [-1, 1]) RING.top.push([i / 4, e], [e, i / 4]);
+for (let i = 0; i < 28; i++) RING.flash.push([Math.cos(i / 28 * 6.2832), Math.sin(i / 28 * 6.2832)]);
+function outline(ink, W, H, c, U, V, kind) {
+  let n = 0; const P = RING[kind], ok = (x, y) => { x = Math.round(x); y = Math.round(y); return x >= 0 && y >= 0 && x < W && y < H && ink[y * W + x] > 0; };
+  for (const [u, v] of P) for (const k of [.92, .84, 1, 1.08]) if (ok(c[0] + (U[0] * u + V[0] * v) * k, c[1] + (U[1] * u + V[1] * v) * k)) { n++; break; }
+  return n / P.length;
+}
+const axes = (h, x, y) => { const q = map(h, x, y), a = map(h, x + .335, y), b = map(h, x, y + .335); return [q, [a[0] - q[0], a[1] - q[1]], [b[0] - q[0], b[1] - q[1]]]; };
+
+function align(c, ink, W, H) {
+  const near = (x, y, thr, lo, hi) => { let b = null, d = thr * thr; for (const p of c) { if (p.s < lo || p.s > hi) continue; const e = (p.x - x) ** 2 + (p.y - y) ** 2; if (e < d) { d = e; b = p; } } return b; };
   const hist = new Map(); for (const p of c) { const k = Math.round(p.s / 2); hist.set(k, (hist.get(k) || 0) + 1); }
   const smooth = [...hist.keys()].map(k => [k * 2, (hist.get(k - 1) || 0) + hist.get(k) + (hist.get(k + 1) || 0)]).sort((a, b) => b[1] - a[1] || b[0] - a[0]);
   const sizes = []; for (const [s] of smooth) if (sizes.length < 3 && sizes.every(z => Math.abs(z - s) > z * .15)) sizes.push(s);
-  let best = null;
+  let best = null, all = null;
   const refine = h => {
     let hits = [];
     for (let it = 0; it < 12; it++) {
       const pitch = Math.hypot(...[0, 1].map(k => map(h, 8, 11)[k] - map(h, 8, 10)[k])), thr = pitch * [.48, .42, .36, .32, .28, .24, .22, .2, .2, .2, .2, .2][it];
-      hits = []; for (const t of TPL) { const q = map(h, t.x, t.y), p = near(q[0], q[1], thr); if (p) hits.push({ t, q: [p.x, p.y], e: Math.hypot(p.x - q[0], p.y - q[1]) }); }
+      hits = []; for (const t of TPL) { const q = map(h, t.x, t.y), p = near(q[0], q[1], t.id ? thr : Math.max(thr, pitch * .34), pitch * .5, pitch * 1.15); if (p) hits.push({ t, q: [p.x, p.y], e: Math.hypot(p.x - q[0], p.y - q[1]) }); }
       if (hits.length < 12) return null; const n = fit(hits, it > 2); if (!n) return null; h = n;
     }
-    return { h, hits, n: hits.length };
+    if (h[0] * h[4] - h[1] * h[3] <= 0) return null;
+    const near4 = t => { const [q, U, V] = axes(h, t.x, t.y); let m = 0; for (const [a, b] of [[0, 0], [.1, 0], [-.1, 0], [0, .1], [0, -.1], [.12, .12], [-.12, -.12], [.12, -.12], [-.12, .12]]) m = Math.max(m, outline(ink, W, H, [q[0] + (U[0] * a + V[0] * b) * 1.4, q[1] + (U[1] * a + V[1] * b) * 1.4], U, V, t.kind)); return m; };
+    let v = 0, neg = 0, key = 0; for (const t of TPL) if (near4(t) > .8) { v++; if (!t.id) key++; } for (const t of NEG) if (near4(t) > .8) neg++;
+    return { h, hits, n: hits.length, v: v - neg * 2, sure: !neg && key === 2 };
+  };
+  const keep = r => { if (r && (!best || r.v > best.v)) best = r; };
+  const slide = r => { // the same fit with the left tables, the right tables or both moved by a row
+    for (const l of [-1, 0, 1]) for (const g of [-1, 0, 1]) if (l || g) { const p = r.hits.filter(k => k.t.id).map(k => ({ t: { x: k.t.x, y: k.t.y + (k.t.x < 8 ? l : g) }, q: k.q })), h = fit(p, true); if (h) keep(refine(h)); }
   };
   const tryRot = rot => {
-    const tops = [];
+    best = null; const tops = [];
     for (const s of sizes) for (const sc of [.92, 1, 1.08]) for (let a = -18; a <= 18; a += 3) {
       const u = s / .7 * sc, th = (rot + a) * Math.PI / 180, C = Math.cos(th) * u, S = Math.sin(th) * u, bin = u * .7, V = new Map(); let bk = 0, bv = 0;
       const near1 = c.filter(p => Math.abs(p.s - s) < s * .3);
@@ -86,22 +106,20 @@ function align(c) {
       const kx = Math.round(bk / 4096), ky = bk - kx * 4096; tops.push({ v: bv, h: [C, -S, kx * bin, S, C, ky * bin, 0, 0] });
     }
     tops.sort((a, b) => b.v - a.v);
-    for (const t of tops.slice(0, 7)) for (const sh of [0, 1, -1]) {
-      const h = t.h.slice(); h[2] += h[1] * sh; h[5] += h[4] * sh; const r = refine(h);
-      if (r && r.h[0] * r.h[4] - r.h[1] * r.h[3] > 0 && (r.v = r.n + r.hits.filter(k => !k.t.id).length * 2) && (!best || r.v > best.v)) best = r; if (best && best.v >= 78 && best.v - best.n === 4) return;
-    }
+    for (const t of tops.slice(0, 12)) { keep(refine(t.h)); if (best?.sure && best.v >= 76) return; }
+    for (let i = 0, b; i < 3 && best && b !== best; i++) { b = best; slide(b); if (best.sure && best.v >= 72) return; }
   };
-  // v - n === 4 means both key symbols at the top matched: right way up
-  for (const rot of [0, 90, -90, 180]) { if (best && best.v >= 74 && best.v - best.n === 4) break; tryRot(rot); }
-  return best;
+  // sure: both key symbols at the top matched and no box sits where none should be
+  for (const rot of [0, 90, -90, 180]) { tryRot(rot); if (best && (!all || best.v > all.v)) all = best; if (all?.sure && all.v >= 60) break; }
+  return all;
 }
 
 const med = a => { a = Array.from(a).sort((x, y) => x - y); return a[a.length >> 1] ?? 0; };
 export function read(img) { // img: {data(RGBA), width, height}
   const { data: D, width: W, height: H } = img, gray = new Uint8Array(W * H);
   for (let i = 0; i < W * H; i++) gray[i] = (D[i * 4] * 77 + D[i * 4 + 1] * 150 + D[i * 4 + 2] * 29) >> 8;
-  const cand = candidates(img, gray), al = cand.length > 15 ? align(cand) : null;
-  if (!al || al.n < 40) return { ok: false, found: al ? al.n : 0 };
+  const { out: cand, ink: INK } = candidates(img, gray), al = cand.length > 15 ? align(cand, INK, W, H) : null;
+  if (!al || al.v < 45) return { ok: false, found: al ? al.n : 0 };
   const { h, hits } = al;
   const px = (x, y) => { x = Math.max(0, Math.min(W - 1, Math.round(x))); y = Math.max(0, Math.min(H - 1, Math.round(y))); const i = (y * W + x) * 4; return [D[i], D[i + 1], D[i + 2]]; };
   const cells = [];
@@ -111,6 +129,8 @@ export function read(img) { // img: {data(RGBA), width, height}
     const hit = hits.find(k => k.t === t); let c;
     if (hit) c = hit.q; else { const w = nb.map(n => { const m = map(h, n.k.t.x, n.k.t.y); return [n.k.q[0] - m[0], n.k.q[1] - m[1]]; }); c = [q[0] + med(w.map(v => v[0])), q[1] + med(w.map(v => v[1]))]; }
     const ax = map(h, t.x + .35, t.y), ay = map(h, t.x, t.y + .35), U = [ax[0] - q[0], ax[1] - q[1]], V = [ay[0] - q[0], ay[1] - q[1]];
+    if (!hit) { // box hidden by its mark: settle on the spot where the printed outline fits best
+      const [, A, B] = axes(h, t.x, t.y); let m = 0, z = c; for (let a = -.5; a <= .51; a += .125) for (let b = -.5; b <= .51; b += .125) { const p = [c[0] + A[0] * a + B[0] * b, c[1] + A[1] * a + B[1] * b], o = outline(INK, W, H, p, A, B, t.kind) - (a * a + b * b) * .12; if (o > m) { m = o; z = p; } } c = z; }
     const at = (u, v) => px(c[0] + U[0] * u + V[0] * v, c[1] + U[1] * u + V[1] * v);
     const side = s => { const a = []; for (let u = 1.6; u <= 2.6; u += .12) for (let v = -.8; v <= .8; v += .2) a.push(at(s * u, v)); return [0, 1, 2].map(k => med(a.map(p => p[k]))); };
     const L = side(-1), R = side(1); let n = 0, ink = 0, dark = 0;
@@ -122,7 +142,7 @@ export function read(img) { // img: {data(RGBA), width, height}
     }
     cells.push({ id: t.id, kind: t.kind, f: ink / n, dark: ink ? dark / ink : 0, c });
   }
-  return { ok: true, found: al.n, h, cells };
+  return { ok: true, found: al.v, sure: al.sure, h, cells };
 }
 
 const LOW = .05, HIGH = .09;
@@ -139,7 +159,7 @@ export function judge(r) { // turns ink measurements into marks plus reasons for
   // flash alone is a normal flash; only ask when its ink also looks unlike the rest of the card (a blurry scribble)
   if (both >= 3) for (const c of r.cells) if (c.kind === 'flash' && marks[c.id].flash && !marks[c.id].top && c.f > mf * 1.4 && !routes.has(c.id)) { routes.add(c.id); doubts.push(`${lab(c.id)} flash: marked differently from the rest, maybe cancelled`); }
   if (!on.length) doubts.push('No marks found on the card');
-  if (r.found < 58) doubts.push('Photo is hard to line up (blurred, cropped or folded)');
+  if (r.found < 66) doubts.push('Photo is hard to line up (blurred, cropped or folded)');
   return { tops: m.filter(([, v]) => v.top && !v.flash).map(([k]) => k), flashes: m.filter(([, v]) => v.flash).map(([k]) => k), doubts, faint, routes: [...routes], unclear: new Set(r.cells.filter(c => c.f > .02 && c.f < .2).map(c => c.id)) };
 }
 
