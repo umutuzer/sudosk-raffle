@@ -24,12 +24,14 @@ export async function sync() { // resolves true when something changed
   const r = await call('/git/trees/main?recursive=1', etag ? { headers: { 'If-None-Match': etag } } : {});
   if (r.status === 304) return false;
   const tag = r.headers.get('etag') || '', tree = (await r.json()).tree.filter(f => f.type === 'blob' && /^(cards|draws)\/.+\.json$|^config\.json$/.test(f.path));
-  const todo = tree.filter(f => shas[f.path] !== f.sha), live = new Set(tree.map(f => f.path)); let ch = false, bad = false;
+  for (const [p, r] of recent) if (Date.now() > r.until) recent.delete(p);
+  const stale = p => recent.has(p), todo = tree.filter(f => shas[f.path] !== f.sha && !stale(f.path)), live = new Set(tree.map(f => f.path)); let ch = false, bad = false;
   await Promise.all(Array.from({ length: 6 }, async () => { let f; while ((f = todo.pop())) { try { const b = await (await call('/git/blobs/' + f.sha)).json(); data[f.path] = JSON.parse(un64(b.content)); shas[f.path] = f.sha; ch = true; } catch (e) { bad = true; if (e.status === 401) throw e; } } }));
-  for (const p of Object.keys(data)) if (!live.has(p) && !fresh.has(p)) { delete data[p]; delete shas[p]; ch = true; }
+  for (const p of Object.keys(data)) if (!live.has(p) && !fresh.has(p) && !stale(p)) { delete data[p]; delete shas[p]; ch = true; }
   for (const p of live) fresh.delete(p);
-  etag = bad ? '' : tag; return ch;
+  etag = bad || recent.size ? '' : tag; return ch;
 }
+const recent = new Map(), touch = p => recent.set(p, { until: Date.now() + 15000 }); // GitHub's listing can lag behind our own edits for a few seconds
 const fresh = new Set(); // written here, may not be in GitHub's listing yet
 let chain = Promise.resolve();
 const queue = fn => (chain = chain.then(fn, fn));
@@ -46,7 +48,7 @@ export const create = (path, obj) => queue(async () => { const r = await put(pat
 export const change = (path, fn) => queue(async () => {
   for (let i = 0; i < 4; i++) {
     let cur = {}, sha; try { const f = await (await call('/contents/' + path + '?ref=main')).json(); cur = JSON.parse(un64(f.content)); sha = f.sha; } catch (e) { if (e.status !== 404) throw e; }
-    const next = fn(cur); try { const r = await put(path, JSON.stringify(next), sha); data[path] = next; shas[path] = r.content.sha; etag = ''; return next; } catch (e) { if (![409, 422].includes(e.status) || i === 3) throw e; await sleep(300 + Math.random() * 600); }
+    const next = fn(cur); try { const r = await put(path, JSON.stringify(next), sha); data[path] = next; shas[path] = r.content.sha; touch(path); etag = ''; return next; } catch (e) { if (![409, 422].includes(e.status) || i === 3) throw e; await sleep(300 + Math.random() * 600); }
   }
 });
 export const remove = path => queue(async () => {
@@ -54,7 +56,7 @@ export const remove = path => queue(async () => {
     const f = await (await call('/contents/' + path + '?ref=main')).json();
     await call('/contents/' + path, { method: 'DELETE', body: JSON.stringify({ message: 'Delete ' + path, sha: f.sha, branch: 'main' }) }); break;
   } catch (e) { if (e.status === 404) break; if (e.status !== 409 || i === 5) throw e; await sleep(400 + Math.random() * 600); }
-  delete data[path]; delete shas[path]; fresh.delete(path); etag = '';
+  delete data[path]; delete shas[path]; fresh.delete(path); touch(path); etag = '';
 });
 export const savePhoto = (id, url) => queue(() => put('photos/' + id + '.txt', url));
 const seen = new Map();

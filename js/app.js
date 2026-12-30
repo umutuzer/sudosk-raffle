@@ -1,7 +1,7 @@
-import { GROUPS, ROUTES, read, judge, page, nameCrop, hidePhone, score } from './reader.js?v=1';
-import * as db from './db.js?v=1';
-import { ask } from './ai.js?v=1';
-import { sky, Summit, calm, seeded } from './scene.js?v=1';
+import { GROUPS, ROUTES, read, judge, page, nameCrop, hidePhone, score } from './reader.js?v=2';
+import * as db from './db.js?v=2';
+import { ask } from './ai.js?v=2';
+import { sky, Summit, calm, seeded } from './scene.js?v=2';
 import { qrcode } from './qrcode.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -161,11 +161,11 @@ function raffle() {
   async function draw() {
     if (busy) return; busy = true; drawB.disabled = true; res.replaceChildren(); res.className = 'res'; sc.reset(); update();
     try {
-      await db.sync(); derive(); if (!S.inn.length) throw new Error('Nobody is in the raffle yet.');
+      await db.sync(); derive(); paint(); if (!S.inn.length) throw new Error('Nobody is in the raffle yet.');
       const pool = S.inn.slice(), total = S.total, ticket = pickTicket(total); let n = ticket, w; for (w of pool) { if (n < w.tickets) break; n -= w.tickets; }
       sc.setPeople(pool); const seq = Math.max(0, ...S.draws.map(d => d.seq)) + 1, path = `draws/${String(seq).padStart(4, '0')}.json`; hide = path; mine[path] = 1;
       try { await db.create(path, { card: w.id, name: w.name, tickets: w.tickets, ticket: ticket + 1, total, at: Date.now() }); } catch (e) { hide = null; if (e.status === 422 || e.status === 409) { await refresh(true); throw new Error('Someone else just drew a winner. The list is updated, press again for the next one.'); } throw e; }
-      skip.hidden = false; await sc.push(w.id); skip.hidden = true; hide = null; derive();
+      derive(); skip.hidden = false; const climb = sc.push(w.id); paint(); await climb; skip.hidden = true; hide = null; derive();
       res.replaceChildren(el('p', {}, 'First to the summit'), el('h2', {}, w.name), el('p', {}, `${num(w.tickets)} of ${num(total)} tickets. Happy New Year!`)); res.className = 'res on';
     } catch (e) { toast(e.message, true); skip.hidden = true; sc.reset(); } finally { busy = false; drawB.disabled = false; drawB.textContent = 'Draw the next winner'; paint(); }
   }
