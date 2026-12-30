@@ -135,8 +135,9 @@ export function judge(r) { // turns ink measurements into marks plus reasons for
     else if (c.f > LOW) { routes.add(c.id); doubts.push(`${lab(c.id)} ${c.kind}: very faint mark`); }
     if (c.f > .78 && mf < .6 && on.length >= 4) { routes.add(c.id); doubts.push(`${lab(c.id)} ${c.kind}: scribbled over, maybe cancelled`); }
   }
-  const m = Object.entries(marks), both = m.filter(([, v]) => v.top && v.flash).length, solo = m.filter(([, v]) => v.flash && !v.top);
-  if (both >= 3 && solo.length && solo.length <= both / 3) for (const [id] of solo) if (!routes.has(id)) { routes.add(id); doubts.push(`${lab(id)}: flash without top, unlike the rest of this card`); }
+  const m = Object.entries(marks), both = m.filter(([, v]) => v.top && v.flash).length;
+  // flash alone is a normal flash; only ask when its ink also looks unlike the rest of the card (a blurry scribble)
+  if (both >= 3) for (const c of r.cells) if (c.kind === 'flash' && marks[c.id].flash && !marks[c.id].top && c.f > mf * 1.4 && !routes.has(c.id)) { routes.add(c.id); doubts.push(`${lab(c.id)} flash: marked differently from the rest, maybe cancelled`); }
   if (!on.length) doubts.push('No marks found on the card');
   if (r.found < 58) doubts.push('Photo is hard to line up (blurred, cropped or folded)');
   return { tops: m.filter(([, v]) => v.top && !v.flash).map(([k]) => k), flashes: m.filter(([, v]) => v.flash).map(([k]) => k), doubts, routes: [...routes] };
