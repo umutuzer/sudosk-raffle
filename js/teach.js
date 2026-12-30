@@ -1,6 +1,6 @@
 // Learns a new card design from its blank version: finds the boxes, groups them into tables,
 // and turns the organiser's answers into a layout that card.js can read with.
-import { grayOf, evenLight } from './scan.js?v=13';
+import { grayOf, evenLight } from './scan.js?v=14';
 const med = a => { a = Array.from(a).sort((x, y) => x - y); return a[a.length >> 1] ?? 0; };
 
 export function findShapes(img) { // closed white shapes surrounded by print: boxes, circles and empty table cells

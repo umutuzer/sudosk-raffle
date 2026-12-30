@@ -1,10 +1,10 @@
-import { CARD_2027, routesOf, pointsOf } from './card.js?v=13';
-import * as db from './db.js?v=13';
-import { ask, askName, checkKey } from './ai.js?v=13';
-import { sky, Summit, calm, seeded } from './scene.js?v=13';
-import { $, el, num, plural, dlg, toast, canvasOf, toUrl, openPhoto, draw, bitsOf } from './ui.js?v=13';
-import { readPhoto } from './read.js?v=13';
-import { lab } from './newcard.js?v=13';
+import { CARD_2027, routesOf, pointsOf } from './card.js?v=14';
+import * as db from './db.js?v=14';
+import { ask, askName, checkKey } from './ai.js?v=14';
+import { sky, Summit, calm, seeded } from './scene.js?v=14';
+import { $, el, num, plural, dlg, toast, canvasOf, toUrl, openPhoto, draw, bitsOf } from './ui.js?v=14';
+import { readPhoto } from './read.js?v=14';
+import { lab } from './newcard.js?v=14';
 import { qrcode } from './qrcode.js';
 
 const app = $('#app');

@@ -1,4 +1,4 @@
-import { scan } from './scanner.js?v=13';
+import { scan } from './scanner.js?v=14';
 const waiting = new Map(); // layout id -> resolve, while the blank card is on its way from the page
 onmessage = async ({ data: q }) => {
   if (q.ref) return waiting.get(q.id)?.(q.ref);

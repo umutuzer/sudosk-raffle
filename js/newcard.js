@@ -1,11 +1,11 @@
 // "Start a new competition": pick a card that is already known, or teach the site a new design from its blank version.
-import * as db from './db.js?v=13';
-import { el, num, toast, canvasOf, openPhoto, draw, bitsOf } from './ui.js?v=13';
-import { findShapes, findTables, shape, splitAt, gridBetween, buildLayout, tint } from './teach.js?v=13';
-import { fitH, apply, flatten } from './scan.js?v=13';
-import { routesOf, pointsOf } from './card.js?v=13';
-import { describe } from './ai.js?v=13';
-import { readPhoto } from './read.js?v=13';
+import * as db from './db.js?v=14';
+import { el, num, toast, canvasOf, openPhoto, draw, bitsOf } from './ui.js?v=14';
+import { findShapes, findTables, shape, splitAt, gridBetween, buildLayout, tint } from './teach.js?v=14';
+import { fitH, apply, flatten } from './scan.js?v=14';
+import { routesOf, pointsOf } from './card.js?v=14';
+import { describe } from './ai.js?v=14';
+import { readPhoto } from './read.js?v=14';
 
 const PDF = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
 async function openPdf(file) { // first page of the design file as a picture
@@ -54,7 +54,8 @@ export function lab({ L, layouts, refUrl, events, done }) {
     const mine = T, asked = T.tables.slice(), std = asked.map(t => t.cols.map(c => c.name)); try { // only fills what nobody has typed in the meantime
       const o = await describe(key(), c.toDataURL('image/jpeg', .88), T.tables.map(t => { const q = shape(t); return { n: q.n, cols: q.cols }; })); if (T !== mine) return;
       for (const g of o.groups || []) { const j = g.table - 1, t = asked[j]; if (!t || !T.tables.includes(t)) continue; t.name ||= String(g.name || '').slice(0, 30); if (/^#[0-9a-f]{6}$/i.test(g.color)) t.color = g.color.toLowerCase(); if (g.first > 0 && t.first === 1) t.first = g.first | 0; (g.columns || []).slice(0, t.cols.length).forEach((q, i) => { if (q.name && t.cols[i].name === std[j][i]) t.cols[i].name = String(q.name).slice(0, 24); if (q.points > 0 && t.cols[i].pts === '') t.cols[i].pts = q.points; }); }
-      const box = b => Array.isArray(b) && b.length === 4 && b[2] - b[0] > 8 && b[3] - b[1] > 20 ? [b[1] * T.w / 1000, b[0] * T.h / 1000, b[3] * T.w / 1000, b[2] * T.h / 1000].map(Math.round) : null; T.name = box(o.name_box) || T.name; T.phone = box(o.private_box); T.title = String(o.title || '').slice(0, 50); if (mode) return hint('Names and points are filled in from the card.'); view(); edit(); hint('Filled in from the card. Check the names, the points and the two frames on the picture.');
+      const box = b => Array.isArray(b) && b.length === 4 && b[2] - b[0] > 8 && b[3] - b[1] > 20 ? [b[1] * T.w / 1000, b[0] * T.h / 1000, b[3] * T.w / 1000, b[2] * T.h / 1000].map(Math.round) : null; const roomy = b => { if (!b) return b; const h = Math.max(b[3] - b[1], T.h * .03); return [b[0] - 12, b[1] - h * .8, b[2] + 12, b[3] + h * .5].map((v, i) => Math.round(Math.max(0, Math.min(i % 2 ? T.h : T.w, v)))); }; // handwriting rarely stays on the line
+      T.name = roomy(box(o.name_box)) || T.name; T.phone = roomy(box(o.private_box)); T.title = String(o.title || '').slice(0, 50); if (mode) return hint('Names and points are filled in from the card.'); view(); edit(); hint('Filled in from the card. Check the names, the points and the two frames on the picture.');
     } catch (e) { if (T === mine) hint(`${T.tables.length} tables found. The AI is busy, so type their names and points.`); }
   }
   const pad = t => { const m = t.grid[0][0], r = [].concat(m.r, m.r), k = m.s === 'c' ? [r[0] + 5, r[1] + 5] : [r[0] * 1.5, r[1] * 1.4]; return [t.box[0] - k[0], t.box[1] - k[1], t.box[2] + k[0], t.box[3] + k[1]]; };

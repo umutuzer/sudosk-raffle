@@ -1,6 +1,6 @@
 // One photo in, plain results out. Runs inside a worker so the page stays smooth, or directly if workers are missing.
-import { prepare, readCard, judgeCard } from './card.js?v=13';
-import { flatten, grayOf, evenLight } from './scan.js?v=13';
+import { prepare, readCard, judgeCard } from './card.js?v=14';
+import { flatten, grayOf, evenLight } from './scan.js?v=14';
 
 function penInk(L, ref, page) { // share of handwriting in the name field, printed text left out
   if (!L.name) return 1; const [x0, y0, x1, y1] = L.name.map(Math.round), W = L.w, w = Math.min(x1, L.w) - x0, h = Math.min(y1, L.h) - y0, c = new Uint8ClampedArray(w * h * 4);

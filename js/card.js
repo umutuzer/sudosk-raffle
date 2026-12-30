@@ -1,6 +1,6 @@
 // A card design ("layout") and everything that is read with it. Nothing here knows about one year's card:
 // groups, points, mark columns and box positions all come from the layout.
-import { learnRef, lineUp, place, flatten, grayOf, evenLight } from './scan.js?v=13';
+import { learnRef, lineUp, place, flatten, grayOf, evenLight } from './scan.js?v=14';
 const med = a => { a = Array.from(a).sort((x, y) => x - y); return a[a.length >> 1] ?? 0; };
 
 /* ---------- the 2026-2027 card ---------- */

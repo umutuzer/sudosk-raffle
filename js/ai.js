@@ -1,6 +1,6 @@
 // Second opinion from Google's Gemini: reads the name, looks at odd marks, and describes a new blank card.
 // The scanner stays the source of truth for points.
-import { routesOf, bestCol } from './card.js?v=13';
+import { routesOf, bestCol } from './card.js?v=14';
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
 const BASE = LOCAL ? '/ai/' : 'https://generativelanguage.googleapis.com/v1beta/models/';
 // Busy models answer 503 or hang, so the quick one goes first and the others join if it is slow.
