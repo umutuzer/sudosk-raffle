@@ -1,7 +1,7 @@
-import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=9';
-import * as db from './db.js?v=9';
-import { ask, askName, checkKey } from './ai.js?v=9';
-import { sky, Summit, calm, seeded } from './scene.js?v=9';
+import { GROUPS, ROUTES, read, judge, page, nameCrop, nameInk, hidePhone, score } from './reader.js?v=10';
+import * as db from './db.js?v=10';
+import { ask, askName, checkKey } from './ai.js?v=10';
+import { sky, Summit, calm, seeded } from './scene.js?v=10';
 import { qrcode } from './qrcode.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
@@ -24,7 +24,7 @@ function derive() {
   const won = new Map(draws.filter(d => !d.restored).map(d => [d.card, d])), names = new Map();
   for (const c of cards) {
     c.points = score(c.tops, c.flashes); c.tickets = c.board ? c.points / 2 : c.points; c.won = won.get(c.id); c.why = c.status === 'ok' ? [] : [...c.doubts];
-    const k = norm(c.name); if (k && names.has(k) && !c.dupOk) c.why.push('Same name as another card. Uploaded twice?'); else if (k) names.set(k, c);
+    const k = norm(c.name); if (k && names.has(k) && !c.sameNameOk) c.why.push('Same name as another card. Uploaded twice?'); else if (k) names.set(k, c);
     if (c.status !== 'ok' && !c.why.length) c.why.push('Waiting for someone to confirm it');
     c.check = c.why.length > 0; c.soft = !c.check && !c.won ? c.notes : [];
   }
@@ -171,7 +171,7 @@ function edit(id, keep = null) { // id null: a new card typed in by hand, keep: 
     if (c.manual && !tops.length && !flashes.length) return toast('Tap at least one route', true);
     save.disabled = true; save.textContent = 'Saving';
     try {
-      if (id) { await db.change(c.path, o => ({ ...o, name: n, board, tops, flashes, status: 'ok', doubts: [], notes: n ? [] : o.notes || [], routes: [], dupOk: true })); derive(); paint(); dlg.close(); return toast(`${n || 'Card'} saved`); }
+      if (id) { await db.change(c.path, o => ({ ...o, name: n, board, tops, flashes, status: 'ok', doubts: [], notes: n ? [] : o.notes || [], routes: [], ...(c?.why?.some(w => w.startsWith('Same name')) ? { sameNameOk: true } : {}) })); derive(); paint(); dlg.close(); return toast(`${n || 'Card'} saved`); }
       const key = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
       await db.create(`cards/${key}.json`, { name: n, tops, flashes, doubts: [], notes: [], routes: [], crop: '', board, status: 'ok', manual: true, at: Date.now() });
       jobs.push({ id: key, end: true, file: { name: n } }); derive(); paint(); const made = S.cards.find(x => x.id === key); if (dlg.open) edit(null, board); // ready for the next one
